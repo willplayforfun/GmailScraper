@@ -1,0 +1,76 @@
+"""
+System DPI detection for Linux.
+
+CustomTkinter handles DPI awareness itself on Windows and macOS, but on Linux
+its ScalingTracker always reports 1.0, and Tk reads the X server's physical
+DPI (almost always a fake 96) rather than the desktop's scaling setting.
+
+Desktops publish their scaling for X11/XWayland apps through the `Xft.dpi`
+X resource (KDE, GNOME, XFCE, Cinnamon all set it), so we read that.
+The `--scale` command-line option overrides detection.
+"""
+import ctypes
+import ctypes.util
+import sys
+
+import customtkinter as ctk
+
+_BASE_DPI = 96.0
+
+
+def _xft_dpi() -> float | None:
+    """Return the Xft.dpi X resource, or None if unavailable."""
+    lib = ctypes.util.find_library("X11")
+    if not lib:
+        return None
+    try:
+        x11 = ctypes.CDLL(lib)
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XGetDefault.restype = ctypes.c_char_p
+        x11.XGetDefault.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+        display = x11.XOpenDisplay(None)
+        if not display:
+            return None
+        try:
+            value = x11.XGetDefault(display, b"Xft", b"dpi")
+        finally:
+            x11.XCloseDisplay(display)
+        return float(value) if value else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+MIN_SCALE = 0.5
+MAX_SCALE = 4.0
+
+
+def detect_scale() -> float:
+    """Return the UI scale factor for this system (1.0 = 96 DPI)."""
+    if not sys.platform.startswith("linux"):
+        return 1.0  # CustomTkinter handles Windows/macOS natively
+
+    dpi = _xft_dpi()
+    if not dpi or dpi <= 0:
+        return 1.0
+    return max(MIN_SCALE, min(MAX_SCALE, dpi / _BASE_DPI))
+
+
+def apply_scaling_before_root(override: float | None = None) -> float:
+    """
+    Configure CustomTkinter scaling. Must run before the CTk root exists.
+    `override` forces a scale factor instead of detecting one.
+    """
+    scale = override if override is not None else detect_scale()
+    if scale != 1.0:
+        ctk.set_widget_scaling(scale)
+        ctk.set_window_scaling(scale)
+    return scale
+
+
+def apply_tk_scaling(root, scale: float) -> None:
+    """Scale plain-Tk widgets (tk.Text, tk.Label) whose fonts are in points."""
+    if scale != 1.0:
+        root.tk.call("tk", "scaling", scale * _BASE_DPI / 72.0)

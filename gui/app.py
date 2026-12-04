@@ -1,9 +1,11 @@
 """Main application window and screen router."""
+import argparse
 import tkinter.messagebox as _mb
 import traceback
 
 import customtkinter as ctk
 
+from .dpi import MAX_SCALE, MIN_SCALE, apply_scaling_before_root, apply_tk_scaling
 from .settings import Settings, exe_dir
 
 
@@ -36,8 +38,10 @@ def _check_auth_state(settings: Settings) -> str:
 
 
 class App(ctk.CTk):
-    def __init__(self) -> None:
+    def __init__(self, scale_override: float | None = None) -> None:
+        scale = apply_scaling_before_root(scale_override)
         super().__init__()
+        apply_tk_scaling(self, scale)
         self.title("Gmail Scraper")
         self.geometry("700x620")
         self.minsize(620, 520)
@@ -109,9 +113,32 @@ class App(ctk.CTk):
         self._screen = new_screen
 
 
-def main() -> None:
+def _scale_arg(value: str) -> float:
     try:
-        app = App()
+        scale = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}")
+    if not MIN_SCALE <= scale <= MAX_SCALE:
+        raise argparse.ArgumentTypeError(
+            f"must be between {MIN_SCALE} and {MAX_SCALE}"
+        )
+    return scale
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="gmail-scraper-gui",
+                                     description="Gmail Scraper GUI")
+    parser.add_argument(
+        "--scale", type=_scale_arg, metavar="FACTOR",
+        help="UI scale factor, e.g. 1.5 (default: detect from system DPI)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+    try:
+        app = App(scale_override=args.scale)
         app.mainloop()
     except Exception:
         tb = traceback.format_exc()
