@@ -77,6 +77,7 @@ class SyncScreen(ctk.CTkFrame):
         self._log_line_count = 0
         self._total_queued = 0
         self._done_before = 0
+        self._error_count = 0
 
         self._build_ui()
         self._poll_queue()
@@ -149,6 +150,29 @@ class SyncScreen(ctk.CTkFrame):
         )
         self._fetch_btn.pack(side="left", padx=(0, 6))
         _Tooltip(self._fetch_btn, "Download all enumerated emails.")
+
+        self._retry_btn = ctk.CTkButton(
+            btn_row, text="Retry errors", width=110,
+            fg_color="transparent", border_width=1,
+            text_color=("gray10", "gray90"),
+            state="disabled",
+            command=self._retry_errors,
+        )
+        self._retry_btn.pack(side="left", padx=(0, 6))
+        _Tooltip(self._retry_btn,
+                 "Put emails that failed to download back in the queue\n"
+                 "so the next Download or Sync tries them again.")
+
+        self._view_errors_btn = ctk.CTkButton(
+            btn_row, text="View errors", width=110,
+            fg_color="transparent", border_width=1,
+            text_color=("gray10", "gray90"),
+            state="disabled",
+            command=self._view_errors,
+        )
+        self._view_errors_btn.pack(side="left")
+        _Tooltip(self._view_errors_btn,
+                 "See which emails failed to download and why.")
 
         # Progress area (hidden while idle)
         self._progress_frame = ctk.CTkFrame(body, fg_color="transparent")
@@ -242,6 +266,7 @@ class SyncScreen(ctk.CTkFrame):
                                  text="Syncing…" if running and mode == "run" else "▶  Sync")
         self._enum_btn.configure(state=state)
         self._fetch_btn.configure(state=state)
+        self._update_retry_btn()
 
         if running:
             self._stop_btn.configure(state="normal", text="⏹")
@@ -271,7 +296,7 @@ class SyncScreen(ctk.CTkFrame):
             self._on_log(event["record"])
         elif t == "done":
             self._set_running(False)
-            self._refresh_stats()
+            self._update_stats()
             new_count = self._query_done_count() - getattr(self, "_done_before", 0)
             if event.get("stopped"):
                 self._append_log_line(
@@ -283,7 +308,7 @@ class SyncScreen(ctk.CTkFrame):
                 )
         elif t == "error":
             self._set_running(False)
-            self._refresh_stats()
+            self._update_stats()
             self._append_log_line(f"Worker error:\n{event['exc']}", level="ERROR")
 
     def _on_log(self, record: logging.LogRecord) -> None:
@@ -390,12 +415,19 @@ class SyncScreen(ctk.CTkFrame):
             return 0
 
     def _refresh_stats(self) -> None:
+        """Polling loop: started once in __init__, reschedules itself."""
+        self._update_stats()
+        self.after(_STATS_MS, self._refresh_stats)
+
+    def _update_stats(self) -> None:
+        """Refresh the stat cards once."""
         db = self.settings.db_path()
         if not db.exists():
             for lbl in (self._stat_total, self._stat_done,
                         self._stat_pending, self._stat_errors):
                 lbl.configure(text="—")
-            self.after(_STATS_MS, self._refresh_stats)
+            self._error_count = 0
+            self._update_retry_btn()
             return
         try:
             conn = sqlite3.connect(str(db))
@@ -409,11 +441,63 @@ class SyncScreen(ctk.CTkFrame):
             self._stat_done.configure(text=f"{counts.get('done', 0):,}")
             self._stat_pending.configure(text=f"{counts.get('pending', 0):,}")
             self._stat_errors.configure(text=f"{counts.get('error', 0):,}")
+            self._error_count = counts.get("error", 0)
+            self._update_retry_btn()
             if total:
                 self._total_queued = max(self._total_queued, total)
         except Exception:
             pass
-        self.after(_STATS_MS, self._refresh_stats)
+
+    # ── retry errors ──────────────────────────────────────────────────────────
+
+    def _update_retry_btn(self) -> None:
+        running = self._worker is not None and self._worker.is_running()
+        has_errors = self._error_count > 0
+        self._retry_btn.configure(
+            state="normal" if has_errors and not running else "disabled")
+        self._view_errors_btn.configure(state="normal" if has_errors else "disabled")
+
+    def _view_errors(self) -> None:
+        from .errors_dialog import ErrorsDialog
+        ErrorsDialog(self, str(self.settings.db_path()),
+                     on_retry=self._retry_errors, log_colors=_log_colors())
+
+    def _retry_errors(self, confirm_parent=None) -> bool:
+        """Confirm, then re-queue all failed emails. Returns True if it did."""
+        if self._worker and self._worker.is_running():
+            mb.showinfo("Retry errors",
+                        "Wait for the current sync to finish or stop it first.",
+                        parent=confirm_parent or self)
+            return False
+        self._update_stats()
+        n = self._error_count
+        if not n:
+            return False
+        if not mb.askyesno(
+            "Retry errors",
+            f"Put {n:,} email{'s' if n != 1 else ''} that failed to download "
+            "back in the queue?\n\nThey'll be tried again the next time you "
+            "click Download or Sync.",
+            parent=confirm_parent or self,
+        ):
+            return False
+        from gmail_scraper.db import open_db, requeue_errors
+        try:
+            conn = open_db(str(self.settings.db_path()))
+            try:
+                requeued = requeue_errors(conn)
+            finally:
+                conn.close()
+        except Exception as exc:
+            self._append_log_line(f"Couldn't re-queue errors: {exc}", level="ERROR")
+            return False
+        self._append_log_line(
+            f"Re-queued {requeued:,} failed email{'s' if requeued != 1 else ''} "
+            "— click Download to fetch them.",
+            level="INFO",
+        )
+        self._update_stats()
+        return True
 
     # ── settings modal ────────────────────────────────────────────────────────
 
