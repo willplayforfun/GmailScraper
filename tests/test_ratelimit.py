@@ -62,3 +62,87 @@ def test_with_backoff_raises_after_max_attempts():
         with pytest.raises(HttpError):
             with_backoff(fn)
     assert fn.call_count == 5
+
+
+# ── rate-limit detection ──────────────────────────────────────────────────────
+
+import json
+import time
+
+from gmail_scraper.ratelimit import RateLimitGate, rate_limit_info
+
+
+def _google_error(status: int, reason: str, message: str,
+                  retry_after: str | None = None) -> HttpError:
+    body = {"error": {"code": status, "message": message,
+                      "errors": [{"reason": reason, "message": message}]}}
+    resp = MagicMock()
+    resp.status = status
+    resp.reason = "Forbidden"
+    resp.get = lambda k, default=None: retry_after if k == "retry-after" else default
+    return HttpError(resp=resp, content=json.dumps(body).encode())
+
+
+def test_403_user_rate_limit_detected():
+    exc = _google_error(403, "userRateLimitExceeded", "User-rate limit exceeded.")
+    info = rate_limit_info(exc)
+    assert info is not None
+    assert info.retry_at is None
+
+
+def test_403_rate_limit_exceeded_reason_detected():
+    exc = _google_error(403, "rateLimitExceeded", "Rate Limit Exceeded")
+    assert rate_limit_info(exc) is not None
+
+
+def test_403_permission_error_is_not_rate_limit():
+    exc = _google_error(403, "insufficientPermissions", "Insufficient Permission")
+    assert rate_limit_info(exc) is None
+
+
+def test_403_without_body_is_not_rate_limit():
+    assert rate_limit_info(_make_http_error(403)) is None
+
+
+def test_429_is_rate_limit():
+    assert rate_limit_info(_make_http_error(429)) is not None
+
+
+def test_non_http_error_is_not_rate_limit():
+    assert rate_limit_info(ValueError("x")) is None
+
+
+def test_retry_after_time_parsed_from_message():
+    exc = _google_error(
+        403, "userRateLimitExceeded",
+        "User-rate limit exceeded.  Retry after 2030-01-02T03:04:05.000Z",
+    )
+    info = rate_limit_info(exc)
+    assert info.retry_at == pytest.approx(1893553445.0)
+
+
+def test_retry_after_header_seconds():
+    exc = _google_error(429, "rateLimitExceeded", "Too many requests", retry_after="30")
+    info = rate_limit_info(exc)
+    assert info.retry_at == pytest.approx(time.time() + 30, abs=2)
+
+
+def test_gate_keeps_latest_retry_at_and_resets():
+    gate = RateLimitGate()
+    assert gate.reset() == (False, None)
+    gate.trip(100.0)
+    gate.trip(None)
+    gate.trip(50.0)
+    assert gate.is_tripped()
+    assert gate.reset() == (True, 100.0)
+    assert not gate.is_tripped()
+
+
+def test_with_backoff_raises_rate_limit_immediately_when_asked():
+    exc = _make_http_error(429)
+    fn = MagicMock(side_effect=[exc, 1])
+    with patch("gmail_scraper.ratelimit.time.sleep") as sleep:
+        with pytest.raises(HttpError):
+            with_backoff(fn, retry_rate_limits=False)
+    assert fn.call_count == 1
+    sleep.assert_not_called()

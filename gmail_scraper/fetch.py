@@ -15,12 +15,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from googleapiclient.discovery import build
-from googleapiclient.errors import HttpError
 
 from .auth import load_credentials
 from .db import open_db
 from .parse import parse_eml
-from .ratelimit import is_retryable, with_backoff
+from .ratelimit import RateLimitGate, rate_limit_info, with_backoff
 from .storage import write_eml
 
 logger = logging.getLogger(__name__)
@@ -83,12 +82,20 @@ def _process_batch(
     db_path: str,
     raw_dir: str,
     msg_ids: list[str],
+    gate: RateLimitGate,
 ) -> tuple[int, int, int]:
     """
     Issue a BatchHttpRequest for msg_ids, write .eml files, insert rows.
     Returns (success_count, error_count, rate_limited_count).
     Each call opens its own DB connection so threads don't share state.
+
+    Rate-limited messages are left pending without using up an attempt, and
+    trip `gate` so the fetch loop pauses. If the gate is already tripped when
+    this batch's turn comes, it sends nothing.
     """
+    if gate.is_tripped():
+        return 0, 0, 0
+
     results: dict[str, dict | Exception] = {}
 
     def make_callback(mid: str):
@@ -106,7 +113,15 @@ def _process_batch(
             callback=make_callback(mid),
         )
 
-    with_backoff(lambda b=batch: b.execute(), label=f"batch({len(msg_ids)})")
+    try:
+        with_backoff(lambda b=batch: b.execute(), label=f"batch({len(msg_ids)})",
+                     retry_rate_limits=False)
+    except Exception as exc:
+        limited = rate_limit_info(exc)
+        if limited is None:
+            raise
+        gate.trip(limited.retry_at)
+        return 0, 0, len(msg_ids)
 
     success = 0
     errors = 0
@@ -128,8 +143,12 @@ def _process_batch(
             attempts = attempts_map.get(mid, 0) + 1
 
             if isinstance(result, Exception):
-                if isinstance(result, HttpError) and result.resp.status == 429:
+                limited = rate_limit_info(result)
+                if limited is not None:
+                    # Leave it pending, attempts unchanged: not the message's fault
+                    gate.trip(limited.retry_at)
                     rate_limited += 1
+                    continue
                 logger.warning(
                     "Message fetch error [%s] attempt %d: %s",
                     mid, attempts, result,
@@ -168,6 +187,37 @@ def _process_batch(
 # messages.get costs 5 quota units; 250 units/s limit → 50 req/s ceiling
 _MESSAGES_GET_RPS_LIMIT = 50
 
+# Rate-limit pause when Gmail doesn't say when to retry: 1, 2, 4, 8, then 15 min
+_PAUSE_START_S = 60.0
+_PAUSE_CAP_S = 15 * 60.0
+# Extra wait past Gmail's "Retry after" time, to allow for clock skew
+_PAUSE_MARGIN_S = 2.0
+
+
+def _pause_seconds(retry_at: float | None, consecutive: int) -> float:
+    """How long to pause after the `consecutive`-th rate-limited round in a row."""
+    if retry_at is not None:
+        return max(retry_at - time.time(), 0.0) + _PAUSE_MARGIN_S
+    return min(_PAUSE_START_S * 2 ** (consecutive - 1), _PAUSE_CAP_S)
+
+
+def _fmt_duration(seconds: float) -> str:
+    m, s = divmod(int(round(seconds)), 60)
+    h, m = divmod(m, 60)
+    if h:
+        return f"{h}h {m}m"
+    return f"{m}m {s}s" if m else f"{s}s"
+
+
+def _wait(stop, seconds: float) -> None:
+    """Sleep up to `seconds`, waking early on stop or shutdown."""
+    deadline = time.monotonic() + seconds
+    while not _SHUTDOWN and not stop.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        stop.wait(timeout=min(remaining, 1.0))
+
 
 def run_fetch(
     config_dir: str,
@@ -193,6 +243,8 @@ def run_fetch(
     total_errors = 0
     start_time = time.time()
     last_progress = total_done
+    gate = RateLimitGate()
+    consecutive_pauses = 0
 
     logger.info("Fetch starting", extra={"already_done": total_done})
 
@@ -213,7 +265,7 @@ def run_fetch(
         with ThreadPoolExecutor(max_workers=max_concurrency) as pool:
             futures = {}
             for chunk in batches:
-                if _SHUTDOWN or _stop.is_set():
+                if _SHUTDOWN or _stop.is_set() or gate.is_tripped():
                     break
                 batch_start = time.time()
                 futures[pool.submit(
@@ -222,6 +274,7 @@ def run_fetch(
                     db_path,
                     raw_dir,
                     chunk,
+                    gate,
                 )] = chunk
                 # Throttle: ensure we don't exceed quota ceiling across concurrent batches
                 elapsed = time.time() - batch_start
@@ -267,13 +320,29 @@ def run_fetch(
                     )
                     last_progress = total_done
 
-        if round_rate_limited and not _stop.is_set():
-            sleep_s = min(5 + round_rate_limited * 0.5, 60)
-            logger.warning(
-                "%d message(s) rate-limited this round — backing off %.0fs",
-                round_rate_limited, sleep_s,
-            )
-            _stop.wait(timeout=sleep_s)
+        tripped, retry_at = gate.reset()
+        if not tripped:
+            consecutive_pauses = 0
+            continue
+        if _SHUTDOWN or _stop.is_set():
+            break
+
+        # Rate limited: pause every download until the limit clears
+        consecutive_pauses += 1
+        pause_s = _pause_seconds(retry_at, consecutive_pauses)
+        resume_at = time.time() + pause_s
+        source = "as Gmail requested" if retry_at is not None else "backing off"
+        logger.warning(
+            "Rate limit exceeded (%d message(s) deferred) — pausing all downloads "
+            "for %s, until %s (%s)",
+            round_rate_limited, _fmt_duration(pause_s),
+            time.strftime("%H:%M:%S", time.localtime(resume_at)), source,
+            extra={"paused_until": resume_at, "rate_limited": round_rate_limited},
+        )
+        _wait(_stop, pause_s)
+        if not (_SHUTDOWN or _stop.is_set()):
+            logger.info("Rate limit pause over — resuming downloads",
+                        extra={"rate_limit_resumed": True})
 
     # Final status
     row = conn.execute(

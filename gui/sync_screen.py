@@ -303,8 +303,18 @@ class SyncScreen(ctk.CTkFrame):
             eta = getattr(record, "eta_sec", 0)
             self._update_progress(done, self._total_queued, rate, eta)
 
-        # Format and append to log panel
+        # Rate-limit pause / resume
         import time
+        paused_until = getattr(record, "paused_until", None)
+        if paused_until is not None:
+            until = time.strftime("%H:%M:%S", time.localtime(paused_until))
+            self._rate_label.configure(
+                text=f"⏸ Paused — Gmail rate limit exceeded. Resuming at {until}"
+            )
+        elif getattr(record, "rate_limit_resumed", False):
+            self._rate_label.configure(text="Resumed after rate-limit pause…")
+
+        # Format and append to log panel
         ts = time.strftime("%H:%M:%S", time.localtime(record.created))
         level = record.levelname
         msg = record.getMessage()
