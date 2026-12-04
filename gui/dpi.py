@@ -58,12 +58,22 @@ def detect_scale() -> float:
     return max(MIN_SCALE, min(MAX_SCALE, dpi / _BASE_DPI))
 
 
+def _is_linux() -> bool:
+    return sys.platform.startswith("linux")
+
+
 def apply_scaling_before_root(override: float | None = None) -> float:
     """
     Configure CustomTkinter scaling. Must run before the CTk root exists.
-    `override` forces a scale factor instead of detecting one.
+
+    On Linux the scale is absolute (detected, or `override`). On Windows and
+    macOS, CustomTkinter already applies the system's DPI scaling and
+    multiplies ours on top, so `override` acts as an extra multiplier there.
     """
-    scale = override if override is not None else detect_scale()
+    if override is not None:
+        scale = override
+    else:
+        scale = detect_scale()  # always 1.0 off Linux
     if scale != 1.0:
         ctk.set_widget_scaling(scale)
         ctk.set_window_scaling(scale)
@@ -72,5 +82,12 @@ def apply_scaling_before_root(override: float | None = None) -> float:
 
 def apply_tk_scaling(root, scale: float) -> None:
     """Scale plain-Tk widgets (tk.Text, tk.Label) whose fonts are in points."""
-    if scale != 1.0:
+    if scale == 1.0:
+        return
+    if _is_linux():
+        # Tk's own value comes from the X server's (usually fake) 96 DPI
         root.tk.call("tk", "scaling", scale * _BASE_DPI / 72.0)
+    else:
+        # Tk already reflects the real DPI here; multiply, as CustomTkinter does
+        current = float(root.tk.call("tk", "scaling"))
+        root.tk.call("tk", "scaling", current * scale)

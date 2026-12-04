@@ -1,5 +1,6 @@
 """Main application window and screen router."""
 import argparse
+import sys
 import tkinter.messagebox as _mb
 import traceback
 
@@ -125,12 +126,27 @@ def _scale_arg(value: str) -> float:
     return scale
 
 
+class _ArgParser(argparse.ArgumentParser):
+    """Shows argument errors in a dialog when there's no console to print to."""
+
+    def error(self, message: str):
+        if sys.stderr is None:  # windowed PyInstaller build
+            try:
+                _mb.showerror("Gmail Scraper",
+                              f"{self.format_usage()}\n{self.prog}: error: {message}")
+            except Exception:
+                pass
+            self.exit(2)
+        super().error(message)
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="gmail-scraper-gui",
-                                     description="Gmail Scraper GUI")
+    parser = _ArgParser(prog="gmail-scraper-gui", description="Gmail Scraper GUI")
     parser.add_argument(
         "--scale", type=_scale_arg, metavar="FACTOR",
-        help="UI scale factor, e.g. 1.5 (default: detect from system DPI)",
+        help="UI scale factor, e.g. 1.5. On Linux this replaces the scale "
+             "detected from the system DPI; on Windows and macOS it multiplies "
+             "the system's own scaling.",
     )
     return parser.parse_args(argv)
 

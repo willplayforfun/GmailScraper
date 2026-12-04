@@ -193,6 +193,12 @@ _PAUSE_CAP_S = 15 * 60.0
 # Extra wait past Gmail's "Retry after" time, to allow for clock skew
 _PAUSE_MARGIN_S = 2.0
 
+# When every batch in a round fails outright (network down, auth broken, ...):
+# wait 5, 10, 20, 40 s between rounds, then give up on the 5th failed round
+_FAIL_BACKOFF_START_S = 5.0
+_FAIL_BACKOFF_CAP_S = 60.0
+_MAX_FAILED_ROUNDS = 5
+
 
 def _pause_seconds(retry_at: float | None, consecutive: int) -> float:
     """How long to pause after the `consecutive`-th rate-limited round in a row."""
@@ -245,6 +251,32 @@ def run_fetch(
     last_progress = total_done
     gate = RateLimitGate()
     consecutive_pauses = 0
+    consecutive_failures = 0
+
+    def log_progress() -> None:
+        elapsed = time.time() - start_time
+        rate = total_success / elapsed if elapsed > 0 else 0
+        pending_count = conn.execute(
+            "SELECT COUNT(*) FROM fetch_queue WHERE status='pending'"
+        ).fetchone()[0]
+        eta = pending_count / rate if rate > 0 else 0
+        eta_str = ""
+        if rate > 0 and pending_count > 0:
+            m, s = divmod(int(eta), 60)
+            h, m = divmod(m, 60)
+            eta_str = f" · ETA {h}h {m}m" if h else f" · ETA {m}m {s}s"
+        rate_str = f" · {rate:.1f} msg/s" if rate else ""
+        logger.info(
+            "Downloaded %d, %d pending%s%s",
+            total_done, pending_count, rate_str, eta_str,
+            extra={
+                "done": total_done,
+                "rate_per_sec": round(rate, 1),
+                "pending": pending_count,
+                "eta_sec": round(eta),
+                "errors": total_errors,
+            },
+        )
 
     logger.info("Fetch starting", extra={"already_done": total_done})
 
@@ -262,6 +294,9 @@ def run_fetch(
         _min_batch_s = batch_size / _MESSAGES_GET_RPS_LIMIT
 
         round_rate_limited = 0
+        round_success = 0
+        round_failures = 0
+        last_failure: Exception | None = None
         with ThreadPoolExecutor(max_workers=max_concurrency) as pool:
             futures = {}
             for chunk in batches:
@@ -290,42 +325,45 @@ def run_fetch(
                     total_success += s
                     total_errors += e
                     total_done += s
+                    round_success += s
                     round_rate_limited += rl
-                except Exception:
-                    logger.exception("Batch future raised")
+                except Exception as exc:
+                    round_failures += 1
+                    last_failure = exc
+                    logger.exception("Batch request failed: %s", exc)
 
                 if total_done - last_progress >= progress_every:
-                    elapsed = time.time() - start_time
-                    rate = total_success / elapsed if elapsed > 0 else 0
-                    pending_count = conn.execute(
-                        "SELECT COUNT(*) FROM fetch_queue WHERE status='pending'"
-                    ).fetchone()[0]
-                    eta = pending_count / rate if rate > 0 else float("inf")
-                    eta_str = ""
-                    if rate > 0 and pending_count > 0:
-                        m, s = divmod(int(eta), 60)
-                        h, m = divmod(m, 60)
-                        eta_str = f" · ETA {h}h {m}m" if h else f" · ETA {m}m {s}s"
-                    rate_str = f" · {rate:.1f} msg/s" if rate else ""
-                    logger.info(
-                        "Downloaded %d, %d pending%s%s",
-                        total_done, pending_count, rate_str, eta_str,
-                        extra={
-                            "done": total_done,
-                            "rate_per_sec": round(rate, 1),
-                            "pending": pending_count,
-                            "eta_sec": round(eta),
-                            "errors": total_errors,
-                        },
-                    )
+                    log_progress()
                     last_progress = total_done
 
         tripped, retry_at = gate.reset()
+        if _SHUTDOWN or _stop.is_set():
+            break
+
+        if round_failures and not round_success and not tripped:
+            # Nothing got through: don't hammer the same IDs in a tight loop
+            consecutive_failures += 1
+            if consecutive_failures >= _MAX_FAILED_ROUNDS:
+                raise RuntimeError(
+                    f"Giving up: batch requests failed {consecutive_failures} times "
+                    f"in a row. Last error: {last_failure}"
+                ) from last_failure
+            wait_s = min(_FAIL_BACKOFF_START_S * 2 ** (consecutive_failures - 1),
+                         _FAIL_BACKOFF_CAP_S)
+            logger.warning(
+                "Batch requests are failing (%s) — waiting %s before trying again "
+                "(%d of %d attempts)",
+                last_failure, _fmt_duration(wait_s),
+                consecutive_failures, _MAX_FAILED_ROUNDS,
+            )
+            _wait(_stop, wait_s)
+            continue
+        if round_success:
+            consecutive_failures = 0
+
         if not tripped:
             consecutive_pauses = 0
             continue
-        if _SHUTDOWN or _stop.is_set():
-            break
 
         # Rate limited: pause every download until the limit clears
         consecutive_pauses += 1
@@ -341,8 +379,8 @@ def run_fetch(
         )
         _wait(_stop, pause_s)
         if not (_SHUTDOWN or _stop.is_set()):
-            logger.info("Rate limit pause over — resuming downloads",
-                        extra={"rate_limit_resumed": True})
+            logger.info("Rate limit pause over — resuming downloads")
+            log_progress()  # puts the counts back in the GUI status line
 
     # Final status
     row = conn.execute(

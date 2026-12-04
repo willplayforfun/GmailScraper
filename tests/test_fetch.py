@@ -171,3 +171,86 @@ def test_run_fetch_pauses_everything_then_resumes(db, tmp_path, monkeypatch):
     pause_at = events.index(("pause", 60.0))
     assert all(kind != "sent" for kind, _ in events[1:pause_at])
     assert all(status == "done" for status, _ in _queue(db).values())
+
+
+def _patch_run(monkeypatch, fake_process):
+    waits = []
+    monkeypatch.setattr(fetch, "load_credentials", lambda d: None)
+    monkeypatch.setattr(fetch, "build", lambda *a, **k: None)
+    monkeypatch.setattr(fetch, "_process_batch", fake_process)
+    monkeypatch.setattr(fetch, "_wait", lambda stop, s: waits.append(s))
+    monkeypatch.setattr(fetch, "_SHUTDOWN", False)
+    return waits
+
+
+def test_run_fetch_backs_off_then_gives_up_when_batches_keep_failing(db, tmp_path, monkeypatch):
+    calls = {"n": 0}
+
+    def failing(service, db_path, raw_dir, chunk, gate):
+        calls["n"] += 1
+        raise OSError("network is unreachable")
+
+    waits = _patch_run(monkeypatch, failing)
+    with pytest.raises(RuntimeError, match="network is unreachable"):
+        fetch.run_fetch(str(tmp_path), db, str(tmp_path / "raw"),
+                        batch_size=3, max_concurrency=1, stop_event=threading.Event())
+
+    assert waits == [5, 10, 20, 40]
+    assert calls["n"] == 5
+    assert all(v == ("pending", 0) for v in _queue(db).values())
+
+
+def test_run_fetch_failure_count_resets_after_success(db, tmp_path, monkeypatch):
+    """A round that fails, then one that partly succeeds, then one that fails:
+    the second failed round waits 5s again rather than 10s."""
+    state = {"mode": "fail"}
+
+    def flaky(service, db_path, raw_dir, chunk, gate):
+        if state["mode"] in ("fail", "fail_again"):
+            raise OSError("blip")
+        conn = open_db(db_path)
+        fetch._mark_done(conn, chunk[0])
+        conn.commit()
+        conn.close()
+        if state["mode"] == "ok_once":
+            state["mode"] = "fail_again"   # rest of this round and next round fail
+        return 1, 0, 0
+
+    waits = _patch_run(monkeypatch, flaky)
+    next_mode = {"fail": "ok_once", "fail_again": "ok"}
+    monkeypatch.setattr(fetch, "_wait", lambda stop, s: (
+        waits.append(s), state.update(mode=next_mode[state["mode"]])))
+
+    fetch.run_fetch(str(tmp_path), db, str(tmp_path / "raw"),
+                    batch_size=1, max_concurrency=1, stop_event=threading.Event())
+    assert waits == [5, 5]
+    assert all(status == "done" for status, _ in _queue(db).values())
+
+
+def test_run_fetch_logs_progress_after_rate_limit_pause(db, tmp_path, monkeypatch, caplog):
+    rounds = {"n": 0}
+
+    def limited_once(service, db_path, raw_dir, chunk, gate):
+        if gate.is_tripped():
+            return 0, 0, 0
+        rounds["n"] += 1
+        if rounds["n"] == 1:
+            gate.trip(None)
+            return 0, 0, len(chunk)
+        conn = open_db(db_path)
+        for mid in chunk:
+            fetch._mark_done(conn, mid)
+        conn.commit()
+        conn.close()
+        return len(chunk), 0, 0
+
+    _patch_run(monkeypatch, limited_once)
+    with caplog.at_level("INFO", logger="gmail_scraper.fetch"):
+        fetch.run_fetch(str(tmp_path), db, str(tmp_path / "raw"),
+                        batch_size=1, max_concurrency=1, progress_every=10_000,
+                        stop_event=threading.Event())
+
+    msgs = [r.getMessage() for r in caplog.records]
+    resumed = msgs.index("Rate limit pause over — resuming downloads")
+    assert msgs[resumed + 1].startswith("Downloaded ")
+    assert hasattr(caplog.records[resumed + 1], "pending")

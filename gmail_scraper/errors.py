@@ -2,6 +2,7 @@
 import re
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 # str(HttpError) looks like:
 #   <HttpError 403 when requesting https://... returned "Quota exceeded ...". Details: "[{... 'reason': 'rateLimitExceeded'}]">
@@ -39,6 +40,16 @@ def summarize_error(error: str | None) -> str:
     if len(summary) > _MAX_REASON_LEN:
         summary = summary[: _MAX_REASON_LEN - 1] + "…"
     return summary
+
+
+def open_readonly(db_path: str) -> sqlite3.Connection:
+    """
+    Open the database read-only. as_uri() percent-encodes characters such as
+    #, ? and % that would otherwise break a file: URI, and handles Windows
+    drive paths.
+    """
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
 
 
 def load_failed(conn: sqlite3.Connection) -> list[FailedMessage]:

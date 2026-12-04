@@ -146,3 +146,40 @@ def test_with_backoff_raises_rate_limit_immediately_when_asked():
             with_backoff(fn, retry_rate_limits=False)
     assert fn.call_count == 1
     sleep.assert_not_called()
+
+
+# ── is_retryable / with_backoff with rate limits ──────────────────────────────
+
+def test_403_rate_limit_is_retryable():
+    exc = _google_error(403, "userRateLimitExceeded", "User-rate limit exceeded.")
+    assert is_retryable(exc) == (True, None)
+
+
+def test_403_permission_error_not_retryable():
+    exc = _google_error(403, "insufficientPermissions", "Insufficient Permission")
+    assert is_retryable(exc) == (False, None)
+
+
+def test_http_date_retry_after_does_not_crash():
+    import email.utils
+    when = email.utils.formatdate(time.time() + 120, usegmt=True)
+    exc = _make_http_error(503, retry_after=when)
+    retryable, retry_after = is_retryable(exc)
+    assert retryable is True
+    assert retry_after == pytest.approx(120, abs=3)
+
+
+def test_with_backoff_waits_longer_for_rate_limits():
+    exc = _google_error(403, "rateLimitExceeded", "Rate Limit Exceeded")
+    fn = MagicMock(side_effect=[exc, exc, exc, exc, "ok"])
+    with patch("gmail_scraper.ratelimit.time.sleep") as sleep:
+        assert with_backoff(fn) == "ok"
+    assert [c.args[0] for c in sleep.call_args_list] == [15, 30, 60, 60]
+
+
+def test_with_backoff_short_waits_for_server_errors():
+    exc = _make_http_error(503)
+    fn = MagicMock(side_effect=[exc, exc, "ok"])
+    with patch("gmail_scraper.ratelimit.time.sleep") as sleep:
+        assert with_backoff(fn) == "ok"
+    assert [c.args[0] for c in sleep.call_args_list] == [1, 2]

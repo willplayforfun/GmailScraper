@@ -6,7 +6,7 @@ from typing import Callable
 
 import customtkinter as ctk
 
-from gmail_scraper.errors import group_by_reason, load_failed
+from gmail_scraper.errors import group_by_reason, load_failed, open_readonly
 
 
 class ErrorsDialog(ctk.CTkToplevel):
@@ -22,7 +22,7 @@ class ErrorsDialog(ctk.CTkToplevel):
         self._colors = log_colors
 
         try:
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            conn = open_readonly(db_path)
             try:
                 failed = load_failed(conn)
             finally:
@@ -119,5 +119,6 @@ class ErrorsDialog(ctk.CTkToplevel):
         text.configure(state="disabled")  # read-only; still selectable and copyable
 
     def _retry(self) -> None:
-        if self._on_retry(self):
+        # on_retry may already have closed this window
+        if self._on_retry(self) and self.winfo_exists():
             self.destroy()

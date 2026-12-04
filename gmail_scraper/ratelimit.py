@@ -17,6 +17,7 @@ T = TypeVar("T")
 _BACKOFF_START = 1.0
 _BACKOFF_CAP = 60.0
 _MAX_ATTEMPTS = 5
+_RATE_LIMIT_BACKOFF_START = 15.0
 
 # Error reasons Gmail/Google APIs use for rate and quota limits. Gmail reports
 # per-user limits as 403 (not 429), e.g. "User-rate limit exceeded".
@@ -59,8 +60,11 @@ def _error_reasons(exc: HttpError) -> tuple[set[str], str]:
     return reasons, message
 
 
-def _retry_at(exc: HttpError, message: str) -> float | None:
-    """Epoch time the server says to retry at, from Retry-After or the message."""
+def _retry_after_seconds(exc: HttpError, message: str = "") -> float | None:
+    """
+    Seconds the server says to wait, from a Retry-After header (seconds or an
+    HTTP date) or Gmail's "Retry after <time>" message. None if not given.
+    """
     header = None
     try:
         header = exc.resp.get("retry-after")
@@ -68,19 +72,27 @@ def _retry_at(exc: HttpError, message: str) -> float | None:
         pass
     if header:
         try:
-            return time.time() + float(header)
+            return max(float(header), 0.0)
         except ValueError:
             try:
-                return email.utils.parsedate_to_datetime(header).timestamp()
+                when = email.utils.parsedate_to_datetime(header).timestamp()
+                return max(when - time.time(), 0.0)
             except (TypeError, ValueError):
                 pass
     match = _RETRY_AFTER_RE.search(message or "")
     if match:
         try:
-            return datetime.fromisoformat(match.group(1).replace("Z", "+00:00")).timestamp()
+            when = datetime.fromisoformat(match.group(1).replace("Z", "+00:00")).timestamp()
+            return max(when - time.time(), 0.0)
         except ValueError:
             pass
     return None
+
+
+def _retry_at(exc: HttpError, message: str) -> float | None:
+    """Epoch time the server says to retry at, or None if it didn't say."""
+    seconds = _retry_after_seconds(exc, message)
+    return None if seconds is None else time.time() + seconds
 
 
 class RateLimited:
@@ -137,11 +149,11 @@ class RateLimitGate:
 
 def is_retryable(exc: Exception) -> tuple[bool, float | None]:
     """Return (should_retry, retry_after_seconds_or_None)."""
-    if isinstance(exc, HttpError):
-        status = exc.resp.status
-        retry_after = exc.resp.get("retry-after")
-        if status in (429, 500, 502, 503, 504):
-            return True, float(retry_after) if retry_after else None
+    if not isinstance(exc, HttpError):
+        return False, None
+    if exc.resp.status in (500, 502, 503, 504) or rate_limit_info(exc):
+        _, message = _error_reasons(exc)
+        return True, _retry_after_seconds(exc, message)
     return False, None
 
 
@@ -162,9 +174,18 @@ def with_backoff(fn: Callable[[], T], label: str = "",
             retryable, retry_after = is_retryable(exc)
             if not retryable or attempt == _MAX_ATTEMPTS:
                 raise
-            sleep_for = retry_after if retry_after is not None else min(delay, _BACKOFF_CAP)
+            if retry_after is not None:
+                sleep_for = retry_after
+            elif rate_limit_info(exc):
+                # Per-minute quotas need longer waits: 15, 30, 60, 60 s
+                sleep_for = min(_RATE_LIMIT_BACKOFF_START * 2 ** (attempt - 1), _BACKOFF_CAP)
+            else:
+                sleep_for = min(delay, _BACKOFF_CAP)
             logger.warning(
-                "Retryable error",
+                "%s failed (%s) — retrying in %.0fs, attempt %d of %d",
+                label or "Request",
+                "rate limit exceeded" if rate_limit_info(exc) else f"HTTP {exc.resp.status}",
+                sleep_for, attempt + 1, _MAX_ATTEMPTS,
                 extra={"label": label, "attempt": attempt, "sleep_s": sleep_for, "error": str(exc)},
             )
             time.sleep(sleep_for)

@@ -78,6 +78,8 @@ class SyncScreen(ctk.CTkFrame):
         self._total_queued = 0
         self._done_before = 0
         self._error_count = 0
+        self._running = False   # set by _set_running; the worker thread outlives "done"
+        self._errors_dialog = None
 
         self._build_ui()
         self._poll_queue()
@@ -261,6 +263,7 @@ class SyncScreen(ctk.CTkFrame):
         self._stop_btn.configure(state="disabled", text="⏳")
 
     def _set_running(self, running: bool, mode: str = "") -> None:
+        self._running = running
         state = "disabled" if running else "normal"
         self._sync_btn.configure(state=state,
                                  text="Syncing…" if running and mode == "run" else "▶  Sync")
@@ -328,7 +331,7 @@ class SyncScreen(ctk.CTkFrame):
             eta = getattr(record, "eta_sec", 0)
             self._update_progress(done, self._total_queued, rate, eta)
 
-        # Rate-limit pause / resume
+        # Rate-limit pause (the fetch loop logs fresh progress when it resumes)
         import time
         paused_until = getattr(record, "paused_until", None)
         if paused_until is not None:
@@ -336,8 +339,6 @@ class SyncScreen(ctk.CTkFrame):
             self._rate_label.configure(
                 text=f"⏸ Paused — Gmail rate limit exceeded. Resuming at {until}"
             )
-        elif getattr(record, "rate_limit_resumed", False):
-            self._rate_label.configure(text="Resumed after rate-limit pause…")
 
         # Format and append to log panel
         ts = time.strftime("%H:%M:%S", time.localtime(record.created))
@@ -451,20 +452,28 @@ class SyncScreen(ctk.CTkFrame):
     # ── retry errors ──────────────────────────────────────────────────────────
 
     def _update_retry_btn(self) -> None:
-        running = self._worker is not None and self._worker.is_running()
         has_errors = self._error_count > 0
         self._retry_btn.configure(
-            state="normal" if has_errors and not running else "disabled")
+            state="normal" if has_errors and not self._running else "disabled")
         self._view_errors_btn.configure(state="normal" if has_errors else "disabled")
+
+    def _close_errors_dialog(self) -> None:
+        dlg = self._errors_dialog
+        self._errors_dialog = None
+        if dlg is not None and dlg.winfo_exists():
+            dlg.destroy()
 
     def _view_errors(self) -> None:
         from .errors_dialog import ErrorsDialog
-        ErrorsDialog(self, str(self.settings.db_path()),
-                     on_retry=self._retry_errors, log_colors=_log_colors())
+        # Only one window, and always freshly loaded
+        self._close_errors_dialog()
+        self._errors_dialog = ErrorsDialog(
+            self, str(self.settings.db_path()),
+            on_retry=self._retry_errors, log_colors=_log_colors())
 
     def _retry_errors(self, confirm_parent=None) -> bool:
         """Confirm, then re-queue all failed emails. Returns True if it did."""
-        if self._worker and self._worker.is_running():
+        if self._running:
             mb.showinfo("Retry errors",
                         "Wait for the current sync to finish or stop it first.",
                         parent=confirm_parent or self)
@@ -496,6 +505,7 @@ class SyncScreen(ctk.CTkFrame):
             "— click Download to fetch them.",
             level="INFO",
         )
+        self._close_errors_dialog()  # its list is now out of date
         self._update_stats()
         return True
 

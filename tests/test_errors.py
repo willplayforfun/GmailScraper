@@ -77,3 +77,22 @@ def test_requeue_errors_resets_only_error_rows(conn):
     assert rows["c1"] == ("pending", 2, NOT_FOUND)   # untouched
     assert rows["d1"][0] == "done"
     assert requeue_errors(conn) == 0
+
+
+@pytest.mark.parametrize("folder", ["Mail #2", "what?", "100% done", "plain"])
+def test_open_readonly_handles_special_characters(tmp_path, folder):
+    from gmail_scraper.errors import open_readonly
+    d = tmp_path / folder
+    d.mkdir()
+    rw = open_db(str(d / "gmail.sqlite"))
+    rw.execute("INSERT INTO fetch_queue(id, status, error, attempts) VALUES ('x', 'error', 'boom', 5)")
+    rw.commit()
+    rw.close()
+
+    ro = open_readonly(str(d / "gmail.sqlite"))
+    try:
+        assert [f.msg_id for f in load_failed(ro)] == ["x"]
+        with pytest.raises(Exception):
+            ro.execute("DELETE FROM fetch_queue")
+    finally:
+        ro.close()
