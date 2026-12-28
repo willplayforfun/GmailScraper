@@ -76,6 +76,8 @@ class SendersView(ctk.CTkFrame):
         self.menu.add_command(label="Archive", command=lambda: self._quick_rule("organize", archive=True))
         self.menu.add_cascade(label="Label", menu=self.label_submenu)
         self.menu.add_command(label="Advanced…", command=self._advanced_rule)
+        self.menu.add_separator()
+        self.menu.add_command(label="Copy senders", command=self._copy_senders)
         self.table.tree.bind(theme.RIGHT_CLICK, self._show_menu)
 
         self.samples = TextPane(self, height=130)
@@ -197,6 +199,12 @@ class SendersView(ctk.CTkFrame):
         self._fill_labels(self.label_submenu)
         style_menu(self.menu, self.winfo_toplevel())
         popup_menu(self.menu, event.x_root, event.y_root)
+
+    def _copy_senders(self) -> None:
+        """The selected addresses, one per line."""
+        if addresses := self._chosen():
+            self.clipboard_clear()
+            self.clipboard_append("\n".join(addresses))
 
     def _chosen(self) -> list[str]:
         return [a for a in self._addresses() if a]

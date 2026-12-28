@@ -15,6 +15,7 @@ from gmail_cleaner.cmd.rule_form import (Condition, RuleForm, from_form, sender_
 from gmail_cleaner.cmd.rules import RuleError, parse_rule
 from gmail_cleaner.cmd.store import CleanerStore
 from gmail_cleaner.gui.session import Loader, load_snapshot
+from gmail_cleaner.gui.tag_entry import split_pasted
 
 NOW = 1_800_000_000.0
 DAY_MS = 86_400_000
@@ -320,3 +321,8 @@ def test_duplicating_a_rule_copies_it_in_place(tmp_path):
     assert [r.name for r in store.load_rules()] == [
         "first", "first (copy) (2)", "first (copy)", "last"]
     assert store.rule_data("first (copy)") == {**store.rule_data("first"), "name": "first (copy)"}
+
+
+def test_pasted_senders_are_split_into_addresses():
+    text = "a@b.com\nc@d.com, e@f.com; Name <g@h.com>\r\n\n"
+    assert split_pasted(text) == ["a@b.com", "c@d.com", "e@f.com", "g@h.com"]

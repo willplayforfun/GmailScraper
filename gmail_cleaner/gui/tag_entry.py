@@ -1,4 +1,5 @@
 """A tag box: chips for chosen values, and a list of suggestions as you type."""
+import re
 import tkinter as tk
 
 import customtkinter as ctk
@@ -6,14 +7,28 @@ import customtkinter as ctk
 from common import theme
 from gmail_cleaner.cmd.rules import RuleError
 
+from .widgets import popup_menu, style_menu
+
 _SUGGESTIONS = 8
 
 
+def split_pasted(text: str) -> list[str]:
+    """
+    Values copied one per line, or separated by commas or semicolons. Of
+    "Name <address>" only the address is kept.
+    """
+    parts = (re.sub(r".*<([^<>]*)>.*", r"\1", part).strip() for part in re.split(r"[\n\r,;]+", text))
+    return [part for part in parts if part]
+
+
 class TagEntry(ctk.CTkFrame):
-    """allow_new: whether a value that isn't among the suggestions can be entered."""
+    """
+    allow_new: whether a value that isn't among the suggestions can be entered.
+    paste_list: pasting adds a chip for each value, and right-clicking offers Paste.
+    """
 
     def __init__(self, parent, values=(), suggestions=(), allow_new=True, width=280,
-                 placeholder="", on_change=None) -> None:
+                 placeholder="", on_change=None, paste_list=False) -> None:
         entry_colours = ctk.ThemeManager.theme["CTkEntry"]
         super().__init__(parent, fg_color=entry_colours["fg_color"], border_width=2,
                          border_color=entry_colours["border_color"], corner_radius=6)
@@ -27,6 +42,13 @@ class TagEntry(ctk.CTkFrame):
         self._chips: list = []
         self._rows: list = []
         self._list: tk.Listbox | None = None
+        self._menu: tk.Menu | None = None
+        if paste_list:
+            self._menu = tk.Menu(self, tearoff=False)
+            self._menu.add_command(label="Paste", command=self.paste)
+            self.entry.bind("<<Paste>>", lambda _e: (self.paste(), "break")[1])
+            for widget in (self, self.entry):
+                widget.bind(theme.RIGHT_CLICK, self._show_menu)
 
         self.entry.bind("<KeyRelease>", self._typed)
         self.entry.bind("<Button-1>", lambda _e: self.after(10, self._suggest))
@@ -70,6 +92,30 @@ class TagEntry(ctk.CTkFrame):
     def focus(self) -> None:
         self.entry.focus_set()
 
+    def paste(self) -> None:
+        """Add a chip for each value on the clipboard."""
+        if not self._enabled:
+            return
+        try:
+            found = split_pasted(self.clipboard_get())
+        except tk.TclError:   # nothing on it, or not text
+            return
+        if not found:
+            return
+        have = {v.casefold() for v in self.values}
+        for value in found:
+            if value.casefold() not in have:
+                have.add(value.casefold())
+                self.values.append(self._known(value) or value)
+        self.entry.delete(0, "end")
+        self.close_list()
+        self._changed()
+
+    def _show_menu(self, event) -> None:
+        self.close_list()
+        style_menu(self._menu, self._root())
+        popup_menu(self._menu, event.x_root, event.y_root)
+
     def _known(self, text: str) -> str | None:
         return next((s for s in self.suggestions if s.casefold() == text.casefold()), None)
 
@@ -102,6 +148,8 @@ class TagEntry(ctk.CTkFrame):
         def new_row() -> ctk.CTkFrame:
             row = ctk.CTkFrame(self, fg_color="transparent", width=room, height=24)
             row.pack(anchor="w", padx=6, pady=(3, 0))
+            if self._menu:
+                row.bind(theme.RIGHT_CLICK, self._show_menu)
             self._rows.append(row)
             return row
 

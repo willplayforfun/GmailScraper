@@ -68,7 +68,7 @@ class FilterRow(ctk.CTkFrame):
             widget = TagEntry(
                 self.value_frame, values=value or [], suggestions=self.builder.suggestions[field],
                 allow_new=field in ("from", "from_domain"), width=_VALUE_WIDTH,
-                on_change=self.builder.changed)
+                on_change=self.builder.changed, paste_list=field == "from")
             widget.pack(anchor="w")
         elif field in FLAG_FIELDS:
             widget = ctk.CTkOptionMenu(self.value_frame, width=90, values=list(_YES_NO),
