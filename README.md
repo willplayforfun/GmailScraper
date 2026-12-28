@@ -56,9 +56,16 @@ python -m gmail_scraper.cmd status      # Check progress at any time
 
 The sync is resumable — if it's interrupted, re-run `fetch` and it picks up where it left off.
 
+### Persistent Data
+
+| | Settings | Data (default) |
+|---|---|---|
+| Windows | `settings.json` next to the exe | `data\` next to the exe |
+| Linux | `~/.config/gmail-scraper/settings.json` | `~/.local/share/gmail-scraper/` |
+
 ### Backups
 
-Data is written to `data/` in the repo root by default. To back it up:
+Archive the `data/` directory to create a portable backup for yourself:
 
 ```bash
 tar -czf gmail-backup-$(date +%Y%m%d).tar.gz data/
@@ -104,4 +111,8 @@ From the command line:
 ```bash
 python -m gmail_cleaner.cmd senders
 python -m gmail_cleaner.cmd preview --csv plan.csv
+python -m gmail_cleaner.cmd apply --limit 3            # review, confirm, apply
+python -m gmail_cleaner.cmd history
+python -m gmail_cleaner.cmd undo 1
+python -m gmail_cleaner.cmd resume 1                   # finish an interrupted apply
 ```
