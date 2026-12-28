@@ -10,7 +10,7 @@ from pathlib import Path
 import customtkinter as ctk
 
 from . import theme
-from .settings import exe_dir
+from .settings import default_data_dir
 from .tooltip import Tooltip
 
 
@@ -166,8 +166,8 @@ class SettingsDialog(ctk.CTkToplevel):
 
         self._dir_var = self.track(ctk.StringVar(value=self.settings.data_dir or ""))
         self.directory_row("Data directory", self._dir_var,
-                           default=lambda: exe_dir() / "data",
-                           hint="Leave blank to use the default location (data/ next to the exe).")
+                           default=default_data_dir,
+                           hint=f"Leave blank to use the default location ({default_data_dir()}).")
         self.separator(pady=4)
 
         self.build_fields()

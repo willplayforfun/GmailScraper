@@ -1,0 +1,68 @@
+name: Build
+
+# Called by release.yml and debug-build.yml
+on:
+  workflow_call:
+    inputs:
+      debug:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # The oldest Ubuntu runner, so the AppImages run on older distributions
+        os: [windows-latest, ubuntu-22.04]
+        app: [scraper, cleaner]
+        include:
+          - app: scraper
+            name: GmailScraper
+            logo: gmail_scraper/resources/logo_transparent_120.png
+          - app: cleaner
+            name: GmailCleaner
+            logo: gmail_cleaner/resources/logo_transparent_120.png
+
+    env:
+      APP: ${{ matrix.app }}
+      DEBUG_BUILD: ${{ inputs.debug && '1' || '' }}
+      OUTPUT_NAME: ${{ matrix.name }}${{ inputs.debug && '-debug' || '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller -e ".[gui]"
+
+      - name: Build executable
+        run: pyinstaller bundle/gui.spec
+
+      - name: Build AppImage
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: |
+          curl -fsSL -o "$APPIMAGETOOL" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          chmod +x "$APPIMAGETOOL"
+          bundle/make_appimage.sh "$OUTPUT_NAME" "${{ matrix.logo }}"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          # A zipped artifact loses the executable bit; releases don't
+          name: ${{ env.OUTPUT_NAME }}-${{ runner.os }}
+          path: dist/${{ env.OUTPUT_NAME }}${{ runner.os == 'Windows' && '.exe' || '-x86_64.AppImage' }}
+          if-no-files-found: error
+          retention-days: 14

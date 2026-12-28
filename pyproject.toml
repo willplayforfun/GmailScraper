@@ -20,7 +20,7 @@ dev = ["pytest"]
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["gmail_scraper*", "gmail_cleaner*", "common*"]
-exclude = ["gmail_scraper.tests*", "gmail_scraper.bundle*", "gmail_scraper.resources*", "common.tests*", "gmail_cleaner.tests*"]
+exclude = ["gmail_scraper.tests*", "gmail_scraper.resources*", "common.tests*", "gmail_cleaner.tests*"]
 
 [tool.pytest.ini_options]
 testpaths = ["common/tests", "gmail_scraper/tests", "gmail_cleaner/tests"]

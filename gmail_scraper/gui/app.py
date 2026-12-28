@@ -10,7 +10,7 @@ import customtkinter as ctk
 
 from common.auth import has_usable_token
 from common.dpi import apply_scaling_before_root, apply_tk_scaling, scale_arg
-from common.settings import exe_dir
+from common.settings import settings_dir
 
 from .settings import Settings
 
@@ -151,8 +151,9 @@ def main(argv: list[str] | None = None) -> None:
         app.mainloop()
     except Exception:
         tb = traceback.format_exc()
-        crash_log = exe_dir() / "crash.log"
+        crash_log = settings_dir() / "crash.log"
         try:
+            crash_log.parent.mkdir(parents=True, exist_ok=True)
             crash_log.write_text(tb, encoding="utf-8")
             _mb.showerror(
                 "Gmail Scraper — unexpected error",
