@@ -5,14 +5,14 @@ from tkinter import ttk
 
 import customtkinter as ctk
 
+from common import theme
 from common.tooltip import Tooltip
-
-from . import formats
+from gmail_cleaner import formats
 
 
 # Grey rather than blue for drop-downs
 NEUTRAL_MENU = {"fg_color": ("gray80", "gray30"), "button_color": ("gray70", "gray35"),
-                "button_hover_color": ("gray60", "gray45"), "text_color": ("gray10", "gray90")}
+                "button_hover_color": ("gray60", "gray45"), "text_color": theme.TEXT}
 
 
 TABLE_BACK = ("#ffffff", "#2b2b2b")   # light, dark
@@ -62,7 +62,8 @@ def style_tables(root) -> None:
     style.configure("Treeview", background=back, fieldbackground=back, foreground=fore,
                     borderwidth=0, font=body, rowheight=body.metrics("linespace") + 8)
     style.configure("Treeview.Heading", background=head, foreground=fore, font=body, relief="flat")
-    style.map("Treeview", background=[("selected", "#1f6aa5")], foreground=[("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", theme.SELECTED)],
+              foreground=[("selected", "#ffffff")])
 
 
 def style_menu(menu, root) -> None:
@@ -70,7 +71,7 @@ def style_menu(menu, root) -> None:
     dark = ctk.get_appearance_mode() == "Dark"
     menu.configure(background="#2b2b2b" if dark else "#ffffff",
                    foreground="#e6e6e6" if dark else "#1a1a1a",
-                   activebackground="#1f6aa5", activeforeground="#ffffff",
+                   activebackground=theme.SELECTED, activeforeground="#ffffff",
                    borderwidth=1, activeborderwidth=0, font=root._table_font)
 
 
@@ -216,7 +217,7 @@ class Pager(ctk.CTkFrame):
         super().__init__(parent, fg_color="transparent")
         self._page, self._pages = 0, 1
         quiet = {"fg_color": "transparent", "border_width": 1,
-                 "text_color": ("gray10", "gray90"), "hover_color": ("gray80", "gray25")}
+                 "text_color": theme.TEXT, "hover_color": theme.HOVER}
         ctk.CTkLabel(self, text="Rows per page").pack(side="left", padx=(0, 6))
         size = ctk.CTkOptionMenu(
             self, width=80, values=[str(n) for n in self.SIZES],

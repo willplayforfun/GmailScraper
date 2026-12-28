@@ -9,6 +9,7 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from . import theme
 from .settings import exe_dir
 from .tooltip import Tooltip
 
@@ -90,7 +91,7 @@ class SettingsDialog(ctk.CTkToplevel):
                       command=lambda: self._browse_dir(variable, title)).pack(side="left")
         open_button = ctk.CTkButton(
             row, text="🗁", width=28, height=28, fg_color="transparent", border_width=1,
-            text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
+            text_color=theme.TEXT, hover_color=theme.HOVER,
             font=ctk.CTkFont(size=15), command=lambda: self._open_dir(variable, default))
         open_button.pack(side="left", padx=(6, 0))
         Tooltip(open_button, "Open directory")
@@ -143,9 +144,9 @@ class SettingsDialog(ctk.CTkToplevel):
             fill="x", padx=20, pady=pady)
 
     def action_button(self, text: str, command, pady=(0, 6), danger: bool = False) -> None:
-        red = ("red", "#ff453a")
+        red = theme.ERROR
         colours = {"text_color": red, "border_color": red} if danger else {
-            "text_color": ("gray10", "gray90")}
+            "text_color": theme.TEXT}
         ctk.CTkButton(self, text=text, fg_color="transparent", border_width=1,
                       command=command, **colours).pack(fill="x", padx=20, pady=pady)
 

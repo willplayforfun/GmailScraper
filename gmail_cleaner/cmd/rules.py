@@ -37,6 +37,11 @@ class Rule:
     source: Path
 
 
+def label_of(action: str) -> str | None:
+    """The label a "label:<name>" action adds; None for any other action."""
+    return action.removeprefix("label:") if action.startswith("label:") else None
+
+
 def _text_list(value, where: str) -> list[str]:
     items = [value] if isinstance(value, str) else value
     if not isinstance(items, list) or not items:
@@ -86,7 +91,7 @@ def parse_match(data, where: str) -> dict:
 def _parse_actions(value, where: str) -> tuple[str, ...]:
     actions = _text_list(value, where)
     for action in actions:
-        is_label = action.startswith("label:") and action[len("label:"):].strip()
+        is_label = (label_of(action) or "").strip()
         if action not in SIMPLE_ACTIONS and not is_label:
             raise RuleError(f"{where}: unknown action '{action}'. "
                             f"Allowed: {', '.join(SIMPLE_ACTIONS)}, label:<name>")

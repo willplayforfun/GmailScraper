@@ -8,7 +8,7 @@ A positive filter ("is", "contains") goes in the rule's `match`; a negative one
 """
 from dataclasses import dataclass, field
 
-from .rules import RuleError
+from .rules import RuleError, label_of
 
 # field → (title, operators; the first is the default)
 FIELDS = {
@@ -56,7 +56,7 @@ def sender_form(addresses: list[str], kind: str = "trash", **action) -> RuleForm
 
 
 def _as_list(value) -> list:
-    return [value] if isinstance(value, str) else list(value)
+    return [v.strip() for v in ([value] if isinstance(value, str) else value)]
 
 
 def to_form(data: dict) -> RuleForm:
@@ -67,7 +67,7 @@ def to_form(data: dict) -> RuleForm:
         kind=next((k for k in ("trash", "keep") if k in actions), "organize"),
         archive="archive" in actions,
         mark_read="mark_read" in actions,
-        labels=[a[len("label:"):] for a in actions if a.startswith("label:")],
+        labels=[label for a in actions if (label := label_of(a)) is not None],
     )
     form.add_labels = bool(form.labels)
     for key, value in data["match"].items():

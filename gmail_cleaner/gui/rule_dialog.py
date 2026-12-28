@@ -1,8 +1,10 @@
 """The rule editor, for new rules and existing ones."""
 import tkinter.messagebox as mb
+from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
+from common import theme
 from gmail_cleaner.cmd.rule_form import (RuleForm, from_form, sender_form, suggested_name,
                                          to_form)
 from gmail_cleaner.cmd.rules import RuleError
@@ -11,11 +13,14 @@ from gmail_cleaner.cmd.store import unique_name
 from .filter_builder import FilterBuilder, error_label, show_error
 from .tag_entry import TagEntry
 
+if TYPE_CHECKING:
+    from .app import App
+
 _KIND_TITLES = {"trash": "Trash", "organize": "Organize"}
 
 
 class RuleDialog(ctk.CTkToplevel):
-    def __init__(self, app, form: RuleForm, replacing: str | None = None) -> None:
+    def __init__(self, app: "App", form: RuleForm, replacing: str | None = None) -> None:
         """replacing: the name of the existing rule being edited."""
         super().__init__(app)
         self.app, self.replacing = app, replacing
@@ -99,7 +104,7 @@ class RuleDialog(ctk.CTkToplevel):
         ctk.CTkButton(bar, text="Save rule" if replacing else "Add rule",
                       command=self._save).pack(side="right")
         ctk.CTkButton(bar, text="Cancel", fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), command=self._close).pack(side="right", padx=8)
+                      text_color=theme.TEXT, command=self._close).pack(side="right", padx=8)
 
         self.bind("<Escape>", lambda _e: self._close())
         self.bind("<Button-4>", lambda _e: self.builder.scroll(-3))   # mouse wheel on Linux
@@ -138,9 +143,7 @@ class RuleDialog(ctk.CTkToplevel):
 
     def _state(self):
         """What "unsaved changes" compares, including half-typed tags."""
-        return (self._form(typed=False), self.labels.entry.get(),
-                [row.value_widget.entry.get() for row in self.builder.rows
-                 if isinstance(row.value_widget, TagEntry)])
+        return self._form(typed=False), self.labels.pending, self.builder.pending_text()
 
     def _changed(self) -> None:
         if not self._ready:
@@ -210,16 +213,13 @@ class RuleDialog(ctk.CTkToplevel):
         except (ValueError, OSError) as exc:
             self._show_error(str(exc))
             return
-        except KeyError:
-            self._show_error("That rule is no longer in the rules files.")
-            return
         self.destroy()
         self.app.reload()
 
 
-def new_rule_dialog(app, addresses: list[str], kind: str = "trash", **action) -> RuleDialog:
+def new_rule_dialog(app: "App", addresses: list[str], kind: str = "trash", **action) -> RuleDialog:
     return RuleDialog(app, sender_form(addresses, kind, **action))
 
 
-def edit_rule_dialog(app, name: str) -> RuleDialog:
+def edit_rule_dialog(app: "App", name: str) -> RuleDialog:
     return RuleDialog(app, to_form(app.store.rule_data(name)), replacing=name)

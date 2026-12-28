@@ -76,10 +76,13 @@ def _build_index(db_path: Path, index_path: Path, stamp: str) -> None:
 
 
 def open_mail(db_path: Path, index_path: Path, refresh: bool = True) -> sqlite3.Connection:
-    """refresh=False uses an existing index even if the scraper has written since."""
+    """
+    refresh=False opens the existing index, even if the scraper has written since,
+    and never builds one: that is too slow for the UI thread.
+    """
     if not Path(db_path).exists():
         raise FileNotFoundError(f"No mail database at {db_path}. Choose the scraper's data folder.")
-    if refresh or not index_path.exists():
+    if refresh:
         stamp = _stamp(db_path)
         if _index_stamp(index_path) != stamp:
             _build_index(db_path, index_path, stamp)

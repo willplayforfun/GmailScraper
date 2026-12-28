@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-from .rules import RuleError, load_rules, parse_rule, read_rule_file
+from .rules import Rule, RuleError, load_rules, parse_rule, read_rule_file
 
 APP_RULES_FILE = "default.json"
 
@@ -45,36 +45,46 @@ class CleanerStore:
 
     def rule_data(self, name: str) -> dict:
         """The rule as written in its file."""
-        rule = self._find(name)
-        return next(r for r in read_rule_file(rule.source) if r["name"].strip() == name)
+        _, rules, index = self._locate(name, self.load_rules())
+        return rules[index]
 
     def replace_rule(self, name: str, data: dict) -> None:
         """Rewrite a rule where it is: same file, same position."""
-        rule = self._find(name)
+        loaded = self.load_rules()
+        path, rules, index = self._locate(name, loaded)
         new_name = data["name"].strip()
-        if new_name != name and any(r.name == new_name for r in self.load_rules()):
+        if new_name != name and any(r.name == new_name for r in loaded):
             raise RuleError(f"There is already a rule called '{new_name}'.", "name")
-        parse_rule(data, rule.source, rule.source.name)
-        rules = [data if r["name"].strip() == name else r for r in read_rule_file(rule.source)]
-        _write_json(rule.source, {"rules": rules})
-
-    def _find(self, name: str):
-        for rule in self.load_rules():
-            if rule.name == name:
-                return rule
-        raise KeyError(name)
+        parse_rule(data, path, path.name)
+        rules[index] = data
+        _write_json(path, {"rules": rules})
 
     def delete_rule(self, name: str) -> None:
-        source = self._find(name).source
-        rules = [r for r in read_rule_file(source) if r["name"].strip() != name]
-        _write_json(source, {"rules": rules})
+        path, rules, index = self._locate(name, self.load_rules())
+        del rules[index]
+        _write_json(path, {"rules": rules})
+
+    def _locate(self, name: str, loaded: list[Rule]) -> tuple[Path, list[dict], int]:
+        """The rule's file, that file's raw rules, and the rule's position among them."""
+        for rule in loaded:
+            if rule.name == name:
+                rules = read_rule_file(rule.source)
+                for index, data in enumerate(rules):
+                    if data["name"].strip() == name:
+                        return rule.source, rules, index
+        raise RuleError(f"There is no longer a rule called '{name}'.")
 
     def load_exclusions(self) -> set[str]:
         """Message IDs no rule may touch. A damaged file raises rather than reading as empty."""
         if not self.exclusions_path.exists():
             return set()
-        data = json.loads(self.exclusions_path.read_text(encoding="utf-8"))
-        return set(data["message_ids"])
+        try:
+            ids = json.loads(self.exclusions_path.read_text(encoding="utf-8"))["message_ids"]
+            if not isinstance(ids, list):
+                raise TypeError
+            return set(ids)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuleError(f'{self.exclusions_path}: expected {{"message_ids": [...]}}') from exc
 
     def set_excluded(self, message_ids, excluded: bool) -> None:
         ids = self.load_exclusions()

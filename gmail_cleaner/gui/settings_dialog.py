@@ -1,14 +1,18 @@
 """The cleaner's settings window."""
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
 from common.settings_dialog import SettingsDialog
 from gmail_cleaner.cmd.store import default_rules_dir
 
+if TYPE_CHECKING:
+    from .app import App
+
 
 class CleanerSettingsDialog(SettingsDialog):
-    def __init__(self, app) -> None:
+    def __init__(self, app: "App") -> None:
         self.app = app
         self._rules_changed = False
         super().__init__(app, app.settings)

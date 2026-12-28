@@ -8,6 +8,7 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from common import theme
 from common.dpi import apply_scaling_before_root, apply_tk_scaling, scale_arg
 from common.tooltip import Tooltip
 from gmail_cleaner.cmd import mail
@@ -50,13 +51,13 @@ class App(ctk.CTk):
         header.pack(fill="x", padx=12, pady=(10, 0))
         settings_button = ctk.CTkButton(
             header, text="⚙", width=36, height=28, fg_color="transparent",
-            text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
+            text_color=theme.TEXT, hover_color=theme.HOVER,
             command=lambda: CleanerSettingsDialog(self))
         settings_button.pack(side="right", anchor="n", padx=3)
         Tooltip(settings_button, "Settings Menu")
         reload_button = ctk.CTkButton(
             header, text="↻", width=36, height=28, fg_color="transparent",
-            text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
+            text_color=theme.TEXT, hover_color=theme.HOVER,
             font=ctk.CTkFont(size=18), command=self.reload)
         reload_button.pack(side="right", anchor="n", padx=3)
         Tooltip(reload_button, "Reload data and rules from disk")
@@ -143,7 +144,7 @@ class App(ctk.CTk):
         self.plan_view.refresh()
 
     def _say(self, text: str, error: bool = False) -> None:
-        colour = ("red", "#ff453a") if error else ("gray40", "gray65")
+        colour = theme.ERROR if error else ("gray40", "gray65")
         self.status.configure(text=text, text_color=colour)
         if text:   # takes no room when there's nothing to say
             self.status.pack(fill="x", padx=12, before=self.tabs)
@@ -153,6 +154,8 @@ class App(ctk.CTk):
     def directories_changed(self) -> None:
         self.store = CleanerStore(self.settings.data_root(), self.settings.rules_dir)
         self.snapshot = None
+        self.senders.refresh()      # empty both screens: their rows are from the old folder
+        self.plan_view.refresh()
         self.reload()
 
 

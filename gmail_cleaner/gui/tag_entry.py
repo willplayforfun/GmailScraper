@@ -3,6 +3,7 @@ import tkinter as tk
 
 import customtkinter as ctk
 
+from common import theme
 from gmail_cleaner.cmd.rules import RuleError
 
 _SUGGESTIONS = 8
@@ -50,6 +51,11 @@ class TagEntry(ctk.CTkFrame):
         if not known and not self.allow_new:
             raise RuleError(f"'{pending}' isn't in the list.")
         return list(dict.fromkeys([*self.values, known or pending]))
+
+    @property
+    def pending(self) -> str:
+        """Text typed and not yet entered."""
+        return self.entry.get()
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled
@@ -109,7 +115,7 @@ class TagEntry(ctk.CTkFrame):
             chip = ctk.CTkButton(
                 self, text=f"{text}  ×", font=font, width=20, height=22, corner_radius=11,
                 fg_color=("gray80", "gray30"), hover_color=("gray70", "gray40"),
-                text_color=("gray10", "gray90"), state="normal" if self._enabled else "disabled",
+                text_color=theme.TEXT, state="normal" if self._enabled else "disabled",
                 command=lambda v=value: self._remove(v))
             chip.pack(in_=row, side="left", padx=(0, 4))
             chip.lift()
@@ -154,7 +160,7 @@ class TagEntry(ctk.CTkFrame):
                 window, takefocus=0, activestyle="none", exportselection=False,
                 background="#343638" if dark else "#ffffff",
                 foreground="#e6e6e6" if dark else "#1a1a1a",
-                selectbackground="#1f6aa5", selectforeground="#ffffff",
+                selectbackground=theme.SELECTED, selectforeground="#ffffff",
                 borderwidth=1, relief="solid", highlightthickness=0, font=("TkDefaultFont", 10))
             self._list.bind("<ButtonRelease-1>",
                             lambda e: self._add(self._list.get(self._list.nearest(e.y))))

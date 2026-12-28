@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from . import mail
-from .rules import Rule
+from .rules import Rule, label_of
 
 
 @dataclass(slots=True)
@@ -56,9 +56,8 @@ def _needed(action: str, state: mail.MessageState) -> bool:
         return state.in_inbox
     if action == "mark_read":
         return state.unread
-    if action.startswith("label:"):
-        return action[len("label:"):] not in state.labels
-    return True
+    label = label_of(action)
+    return label is None or label not in state.labels
 
 
 def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = None) -> Plan:

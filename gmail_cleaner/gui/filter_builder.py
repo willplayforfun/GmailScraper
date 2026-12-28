@@ -1,6 +1,7 @@
 """The rule editor's filters: rows of field, operator and value."""
 import customtkinter as ctk
 
+from common import theme
 from gmail_cleaner.cmd.rule_form import FIELDS, LIST_FIELDS, NEGATIVE, Condition
 from gmail_cleaner.cmd.rules import CATEGORIES, RuleError
 
@@ -15,7 +16,7 @@ _YES_NO = {"Yes": True, "No": False}
 def error_label(parent, wraplength: int) -> ctk.CTkLabel:
     """A hidden red message; show_error() puts it under what it's about."""
     return ctk.CTkLabel(parent, text="", anchor="w", justify="left", height=18,
-                        wraplength=wraplength, text_color=("red", "#ff453a"))
+                        wraplength=wraplength, text_color=theme.ERROR)
 
 
 def show_error(label: ctk.CTkLabel, text: str, **pack) -> None:
@@ -46,8 +47,8 @@ class FilterRow(ctk.CTkFrame):
         self.value_frame = ctk.CTkFrame(line, fg_color="transparent", width=_VALUE_WIDTH, height=28)
         self.value_frame.pack(side="left", anchor="n")
         ctk.CTkButton(
-            line, text="×", width=28, fg_color="transparent", hover_color=("gray80", "gray25"),
-            text_color=("gray10", "gray90"), command=lambda: builder.remove(self),
+            line, text="×", width=28, fg_color="transparent", hover_color=theme.HOVER,
+            text_color=theme.TEXT, command=lambda: builder.remove(self),
         ).pack(side="left", anchor="n", padx=(6, 0))
         self.value_widget = None
         self._build(condition.field, condition.operator, condition.value)
@@ -117,7 +118,7 @@ class FilterBuilder(ctk.CTkFrame):
                                                  fg_color="transparent")
         self.rows_frame.pack(fill="both", expand=True)
         ctk.CTkButton(self, text="+ Add filter", width=110, fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), command=self.add).pack(anchor="w", pady=6)
+                      text_color=theme.TEXT, command=self.add).pack(anchor="w", pady=6)
         self.error = error_label(self, wraplength=520)   # about the filters as a whole
         for condition in conditions:
             self.add(condition)
@@ -133,8 +134,18 @@ class FilterBuilder(ctk.CTkFrame):
         row.destroy()
         self.changed()
 
+    @property
+    def _rows_canvas(self):
+        """What scrolls the rows; CustomTkinter has no public way to reach it."""
+        return self.rows_frame._parent_canvas
+
+    def pending_text(self) -> list[str]:
+        """What is typed in the tag boxes and not yet entered."""
+        return [row.value_widget.pending for row in self.rows
+                if isinstance(row.value_widget, TagEntry)]
+
     def scroll(self, steps: int) -> None:
-        canvas = self.rows_frame._parent_canvas
+        canvas = self._rows_canvas
         if canvas.yview() != (0.0, 1.0):
             canvas.yview_scroll(steps, "units")
 
@@ -150,7 +161,7 @@ class FilterBuilder(ctk.CTkFrame):
         row = self.rows[index]
         show_error(row.error, message, padx=(40, 0))
         self.update_idletasks()   # then bring it into view
-        canvas = self.rows_frame._parent_canvas
+        canvas = self._rows_canvas
         top, bottom = canvas.yview()
         start = row.winfo_y() / max(1, self.rows_frame.winfo_height())
         if not top <= start < bottom - (bottom - top) / 6:

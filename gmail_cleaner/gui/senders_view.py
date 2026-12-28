@@ -1,24 +1,28 @@
 """Browse senders, and turn a selection into a rule."""
-import sys
 import tkinter as tk
 import tkinter.messagebox as mb
+from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
+from common import theme
+from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.rule_form import from_form, sender_form, suggested_name
 
-from . import formats
 from .icons import disabled_colours, icon
 from .rule_dialog import new_rule_dialog
 from .widgets import Pager, Table, TextPane, popup_menu, style_menu
+
+if TYPE_CHECKING:
+    from .app import App
 
 _PAGE_SIZE = 100
 _SAMPLES = 40
 
 
 class SendersView(ctk.CTkFrame):
-    def __init__(self, parent, app) -> None:
+    def __init__(self, parent, app: "App") -> None:
         super().__init__(parent, fg_color="transparent")
         self.app = app
 
@@ -51,7 +55,7 @@ class SendersView(ctk.CTkFrame):
         grey = disabled_colours(self)
         for text, image, command in (
                 ("Trash", "trash", lambda: self._quick_rule("trash")),
-                ("Archive", "archive", lambda: self._quick_rule("archive")),
+                ("Archive", "archive", lambda: self._quick_rule("organize", archive=True)),
                 ("Label ▾", "label", self._drop_labels),
                 ("Advanced…", None, self._advanced_rule)):
             images = (icon(image), icon(image, grey)) if image else None
@@ -66,11 +70,10 @@ class SendersView(ctk.CTkFrame):
         self.menu = tk.Menu(self, tearoff=False)           # right-click
         self.label_submenu = tk.Menu(self.menu, tearoff=False)
         self.menu.add_command(label="Trash", command=lambda: self._quick_rule("trash"))
-        self.menu.add_command(label="Archive", command=lambda: self._quick_rule("archive"))
+        self.menu.add_command(label="Archive", command=lambda: self._quick_rule("organize", archive=True))
         self.menu.add_cascade(label="Label", menu=self.label_submenu)
         self.menu.add_command(label="Advanced…", command=self._advanced_rule)
-        right_click = "<Button-2>" if sys.platform == "darwin" else "<Button-3>"
-        self.table.tree.bind(right_click, self._show_menu)
+        self.table.tree.bind(theme.RIGHT_CLICK, self._show_menu)
 
         self.samples = TextPane(self, height=130)
         self.samples.pack(fill="x")
@@ -171,12 +174,10 @@ class SendersView(ctk.CTkFrame):
         return [a for a in self._addresses() if a]
 
     def _quick_rule(self, kind: str, **action) -> None:
-        """A rule with no filters beyond the sender. kind "archive" is organize + archive."""
+        """A rule with no filters beyond the sender."""
         addresses = self._chosen()
         if not addresses:
             return
-        if kind == "archive":
-            kind, action = "organize", {"archive": True}
         form = sender_form(addresses, kind, **action)
         try:
             self.app.store.add_rule({**from_form(form), "name": suggested_name(form)})

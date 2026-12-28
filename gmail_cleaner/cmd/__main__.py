@@ -2,9 +2,9 @@
 import argparse
 import csv
 import sys
-from datetime import datetime
 from pathlib import Path
 
+from .. import formats
 from . import mail
 from .plan import build_plan
 from .rules import RuleError
@@ -12,15 +12,11 @@ from .settings import CleanerSettings
 from .store import CleanerStore
 
 
-def _date(ms) -> str:
-    return datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d") if ms else "-"
-
-
 def _senders(conn, args) -> None:
     print(f"{'count':>7} {'MB':>8} {'unread':>7} {'inbox':>6}  {'newest':<10}  sender")
     for r in mail.sender_stats(conn)[: args.top]:
         print(f"{r['messages']:>7} {r['size'] / 1e6:>8.1f} {r['unread']:>7} {r['inbox']:>6}  "
-              f"{_date(r['newest']):<10}  {r['from_addr']}")
+              f"{formats.date(r['newest']) or '-':<10}  {r['from_addr']}")
 
 
 def _preview(conn, store: CleanerStore, args) -> None:
@@ -45,8 +41,8 @@ def _preview(conn, store: CleanerStore, args) -> None:
             out.writerow(["message_id", "date", "from", "subject", "actions", "rules"])
             for mid, change in plan.changes.items():
                 row = rows[mid]
-                out.writerow([mid, _date(row["internal_date"]), _csv_safe(row["from_addr"]),
-                              _csv_safe(row["subject"]), " ".join(change.actions),
+                out.writerow([mid, formats.date(row["internal_date"]) or "-",
+                              _csv_safe(row["from_addr"]), _csv_safe(row["subject"]), " ".join(change.actions),
                               "; ".join(change.rules)])
         print(f"Wrote {args.csv}")
 
@@ -81,7 +77,7 @@ def main(argv: list[str] | None = None) -> None:
                 _preview(conn, store, args)
         finally:
             conn.close()
-    except (FileNotFoundError, RuleError) as exc:
+    except (OSError, RuleError) as exc:
         sys.exit(f"Error: {exc}")
 
 

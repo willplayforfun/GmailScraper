@@ -1,5 +1,6 @@
 """Planning against a small made-up mailbox."""
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from gmail_cleaner.cmd.rule_form import (Condition, RuleForm, from_form, sender_
                                          suggested_name, to_form)
 from gmail_cleaner.cmd.rules import RuleError, parse_rule
 from gmail_cleaner.cmd.store import CleanerStore
+from gmail_cleaner.gui.session import load_snapshot
 
 NOW = 1_800_000_000.0
 DAY_MS = 86_400_000
@@ -208,3 +210,49 @@ def test_labels_count_only_when_ticked():
     with pytest.raises(RuleError) as error:   # ticked but empty, even with another action
         from_form(sender_form(["a@b.c"], "organize", archive=True, add_labels=True))
     assert error.value.where == "labels"
+
+
+@pytest.mark.parametrize("text", ["{", "{}", "[]", '{"message_ids": "abc"}'])
+def test_damaged_exclusions_are_reported(tmp_path, text):
+    store = CleanerStore(tmp_path)
+    store.root.mkdir()
+    store.exclusions_path.write_text(text)
+    with pytest.raises(RuleError):
+        store.load_exclusions()
+
+
+def test_opening_without_refresh_never_builds_the_index(db_path):
+    index = db_path.parent / "index.sqlite"
+    with pytest.raises(sqlite3.OperationalError):
+        mail.open_mail(db_path, index, refresh=False)
+    assert not index.exists()
+
+
+def test_editor_reads_padded_text():
+    form = to_form({"name": "n", "match": {"category": " social "}, "actions": [" archive "]})
+    assert form.archive
+    assert form.conditions[0].value == ["social"]
+
+
+def test_changing_a_missing_rule_is_reported(tmp_path):
+    with pytest.raises(RuleError):
+        CleanerStore(tmp_path).delete_rule("gone")
+
+
+def test_snapshot(db_path, tmp_path):
+    store = CleanerStore(tmp_path)
+    store.add_rule({"name": "n", "match": {"from": "deals@shop.com"}, "actions": ["label:New"]})
+    snapshot = load_snapshot(db_path, store)
+    assert not snapshot.error
+    assert snapshot.planned_by_sender == {"deals@shop.com": 3}
+    assert "New" in snapshot.labels and "New" not in snapshot.gmail_labels
+    assert next(iter(snapshot.order)) == "new"   # newest first
+
+
+def test_snapshot_without_a_plan_still_lists_senders(db_path, tmp_path):
+    store = CleanerStore(tmp_path)
+    store.rules_dir.mkdir(parents=True)
+    (store.rules_dir / "bad.json").write_text("{")
+    snapshot = load_snapshot(db_path, store)
+    assert snapshot.plan is None and "bad.json" in snapshot.error
+    assert snapshot.senders

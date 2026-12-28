@@ -4,6 +4,7 @@ from pathlib import Path
 
 from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.plan import Plan, build_plan
+from gmail_cleaner.cmd.rules import RuleError, label_of
 from gmail_cleaner.cmd.store import CleanerStore
 
 
@@ -26,7 +27,7 @@ def load_snapshot(db_path: Path, store: CleanerStore) -> Snapshot:
         order = {mid: i for i, mid in enumerate(mail.newest_ids(conn))}
         try:
             plan = build_plan(conn, store.load_rules(), store.load_exclusions())
-        except (ValueError, OSError, KeyError, TypeError) as exc:
+        except (RuleError, OSError) as exc:
             # A bad rules or exclusions file: keep senders browsable, show no plan
             return Snapshot(senders, {}, None, order, f"No plan: {exc}",
                             gmail_labels, gmail_labels)
@@ -34,8 +35,8 @@ def load_snapshot(db_path: Path, store: CleanerStore) -> Snapshot:
         for mid in plan.changes:
             sender = plan.states[mid].from_addr
             planned[sender] = planned.get(sender, 0) + 1
-        planned_labels = {a[len("label:"):] for r in plan.results for a in r.rule.actions
-                          if a.startswith("label:")}
+        planned_labels = {label for r in plan.results for a in r.rule.actions
+                          if (label := label_of(a)) is not None}
         labels = sorted(planned_labels | set(gmail_labels), key=str.casefold)
         return Snapshot(senders, planned, plan, order,
                         gmail_labels=gmail_labels, labels=labels)

@@ -1,22 +1,26 @@
 """Review the planned changes, rule by rule, and hold messages back."""
-import sys
 import tkinter as tk
 import tkinter.messagebox as mb
+from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
+from common import theme
+from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
 
-from . import formats
 from .rule_dialog import edit_rule_dialog
 from .widgets import Table, TextPane, popup_menu, style_menu
+
+if TYPE_CHECKING:
+    from .app import App
 
 _PAGE = 500
 _ALL, _EXCLUDED = "all", "excluded"
 
 
 class PlanView(ctk.CTkFrame):
-    def __init__(self, parent, app) -> None:
+    def __init__(self, parent, app: "App") -> None:
         super().__init__(parent, fg_color="transparent")
         self.app = app
         self.grid_columnconfigure(0, weight=2, uniform="plan")
@@ -40,8 +44,7 @@ class PlanView(ctk.CTkFrame):
         self.delete_button.pack(side="left")
         self.rules.tree.bind("<Double-1>", self._double_clicked)
         self.rules.tree.bind("<Return>", lambda _e: self._edit_rule())
-        right_click = "<Button-2>" if sys.platform == "darwin" else "<Button-3>"
-        self.rules.tree.bind(right_click, self._show_menu)
+        self.rules.tree.bind(theme.RIGHT_CLICK, self._show_menu)
         self.menu = tk.Menu(self, tearoff=False)
         self.menu.add_command(label="Edit…", command=self._edit_rule)
         self.menu.add_command(label="Delete", command=self.delete_selected_rules)
@@ -59,7 +62,7 @@ class PlanView(ctk.CTkFrame):
         self.shown.pack(side="left")
         self.preview = TextPane(right, height=150)
         self.preview.pack(fill="x")
-        self.messages.tree.bind(right_click, self._show_message_menu)
+        self.messages.tree.bind(theme.RIGHT_CLICK, self._show_message_menu)
         self.message_menu = tk.Menu(self, tearoff=False)
 
         self._current: tuple[str, ...] = (_ALL,)   # selected rows of the rules list
@@ -110,7 +113,7 @@ class PlanView(ctk.CTkFrame):
             return
         try:
             edit_rule_dialog(self.app, results[0].rule.name)
-        except (ValueError, OSError, KeyError) as exc:
+        except (ValueError, OSError) as exc:
             mb.showerror("Couldn't open rule", str(exc), parent=self)
 
     def _selected_results(self) -> list:
@@ -208,7 +211,7 @@ class PlanView(ctk.CTkFrame):
         chosen = self.messages.selected()
         if len(chosen) != 1:
             self.preview.show(f"{len(chosen):,} selected" if chosen
-                              else "Select a message to read it. Ctrl+A selects all shown.")
+                              else "Select a message to read it.")
             return
         conn = self.app.open_mail()
         try:
@@ -243,7 +246,7 @@ class PlanView(ctk.CTkFrame):
             return
         try:
             self.app.store.set_excluded(chosen, self._current != (_EXCLUDED,))
-        except (ValueError, OSError, KeyError) as exc:
+        except (ValueError, OSError) as exc:
             mb.showerror("Couldn't save", str(exc), parent=self)
             return
         self.app.reload()
@@ -262,7 +265,7 @@ class PlanView(ctk.CTkFrame):
         try:
             for name in names:
                 self.app.store.delete_rule(name)
-        except (ValueError, OSError, KeyError) as exc:
+        except (ValueError, OSError) as exc:
             mb.showerror("Couldn't delete", str(exc), parent=self)
         self._current = (_ALL,)
         self.app.reload()
