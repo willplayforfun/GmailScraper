@@ -5,8 +5,10 @@ import customtkinter as ctk
 
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import apply
+from gmail_cleaner.cmd.plan import totals
 
-from .run_panel import RunPanel, start_apply
+from .flows import start_apply
+from .run_panel import RunPanel
 from .widgets import Table
 
 if TYPE_CHECKING:
@@ -79,16 +81,14 @@ class ApplyView(ctk.CTkFrame):
             changes = scope.select(plan)
         except apply.ApplyError:   # the selected rows are about to be replaced
             changes = {}
-        kinds = [{a.split(":", 1)[0] for a in c.actions} for c in changes.values()]
-        count = {k: sum(k in found for found in kinds)
-                 for k in ("trash", "archive", "label", "mark_read")}
-        size = sum(plan.states[m].size for m, c in changes.items() if "trash" in c.actions)
-        rows = [("Messages to change", f"{len(changes):,}", ""),
-                ("Move to Trash", f"{count['trash']:,}",
+        found = totals(changes, plan.states)
+        size = found["trash_bytes"]
+        rows = [("Messages to change", f"{found['messages']:,}", ""),
+                ("Move to Trash", f"{found['trash']:,}",
                  f"({formats.size(size)})" if size else ""),
-                ("Archive", f"{count['archive']:,}", ""),
-                ("Add label", f"{count['label']:,}", ""),
-                ("Mark read", f"{count['mark_read']:,}", "")]
+                ("Archive", f"{found['archive']:,}", ""),
+                ("Add label", f"{found['label']:,}", ""),
+                ("Mark read", f"{found['mark_read']:,}", "")]
         self.panel.show_summary(rows, "", bool(changes))
 
     def _apply(self) -> None:

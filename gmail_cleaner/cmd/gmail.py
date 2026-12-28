@@ -3,7 +3,7 @@ Everything that talks to Gmail goes through here: the cleaner's own sign-in, and
 a request wrapper that waits out rate limits and can be paused or cancelled.
 
 Quota (checked against the API reference, December 2026): 6,000 units a minute
-per user. messages.list 5, batchModify 50 (up to 1,000 ids), modify 5,
+per user. batchModify 50 (up to 1,000 ids), modify 5,
 labels.list 1, labels.create 5, getProfile 1.
 """
 import threading
@@ -36,17 +36,18 @@ class Cancelled(ApplyError):
         super().__init__("Cancelled.")
 
 
-def connect(config_dir: Path, sign_in: bool = True):
+def connect(config_dir: Path):
     """A Gmail service using cleaner_token.json, signing in through the browser if needed."""
     import google_auth_httplib2
+    from google.auth.exceptions import TransportError
     from googleapiclient.discovery import build
     from googleapiclient.http import HttpRequest, build_http
 
     try:
         creds = auth.load_credentials(config_dir, SCOPES, TOKEN_NAME)
+    except TransportError as exc:   # offline: signing in again wouldn't help
+        raise ApplyError(f"Couldn't reach Google: {exc}") from exc
     except Exception as exc:   # no token, or one that has expired or been revoked
-        if not sign_in:
-            raise ApplyError(f"Not signed in: {exc}") from exc
         if not (Path(config_dir) / "credentials.json").exists():
             raise ApplyError(f"There is no credentials.json in {config_dir}.") from exc
         creds = auth.authorize(config_dir, timeout_seconds=300, scopes=SCOPES,
@@ -129,6 +130,10 @@ class Caller:
                     raise ApplyError(f"Couldn't reach Gmail: {exc}") from exc
                 self.wait(_NETWORK_WAITS_S[failures])
                 failures += 1
+
+
+def list_labels(service, call: Caller) -> list[dict]:
+    return call(lambda: service.users().labels().list(userId="me"), "labels.list").get("labels", [])
 
 
 def account_of(service, call: Caller) -> str:

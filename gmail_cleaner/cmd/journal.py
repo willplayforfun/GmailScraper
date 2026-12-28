@@ -9,6 +9,7 @@ where it has got to:
     sent      sent, or about to be: Gmail may or may not have done it
     done      Gmail confirmed it
     failed    Gmail refused it
+    held      was "sent" when excluded: can be undone, but is not sent again
     skipped   not needed, or protected, when it came to be sent
     undoing   reversal sent, outcome unknown
     undone    reversed
@@ -22,8 +23,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from .rules import label_of
+
 UNFINISHED = ("planned", "sent", "failed")   # what resume (re)tries
-UNDOABLE = ("sent", "done", "undoing")       # what undo reverses
+UNDOABLE = ("sent", "held", "done", "undoing")       # what undo reverses
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,8 @@ class Summary:
             return "Reverted"
         parts = [f"{self.counts[s]:,} {name}" for s, name in (
             ("done", "done"), ("undone", "undone"), ("planned", "not sent"),
-            ("sent", "unconfirmed"), ("undoing", "undo unconfirmed"),
+            ("sent", "unconfirmed"),
+            ("held", "unconfirmed and excluded"), ("undoing", "undo unconfirmed"),
             ("failed", "failed"), ("skipped", "skipped")) if self.counts.get(s)]
         return ", ".join(parts) or "nothing"
 
@@ -122,8 +126,7 @@ class Journal:
             rows = conn.execute("SELECT DISTINCT adds FROM items WHERE apply_id = ?",
                                 (apply_id,)).fetchall()
             for (adds,) in rows:
-                new = [ids.get(a.removeprefix("label:"), a) if a.startswith("label:") else a
-                       for a in json.loads(adds)]
+                new = [ids.get(label_of(a), a) for a in json.loads(adds)]
                 conn.execute("UPDATE items SET adds = ? WHERE apply_id = ? AND adds = ?",
                              (json.dumps(new), apply_id, adds))
 

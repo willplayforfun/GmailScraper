@@ -41,14 +41,19 @@ class Plan:
     warnings: list[str]
 
     def totals(self) -> dict[str, int]:
-        totals = {"messages": len(self.changes), "trash": 0, "archive": 0,
-                  "label": 0, "mark_read": 0, "trash_bytes": 0}
-        for mid, change in self.changes.items():
-            for kind in {a.split(":", 1)[0] for a in change.actions}:
-                totals[kind] += 1
-            if "trash" in change.actions:
-                totals["trash_bytes"] += self.states[mid].size
-        return totals
+        return totals(self.changes, self.states)
+
+
+def totals(changes: dict[str, Change], states: dict[str, mail.MessageState]) -> dict[str, int]:
+    """How many messages each kind of action reaches, and the size of those trashed."""
+    found = {"messages": len(changes), "trash": 0, "archive": 0,
+             "label": 0, "mark_read": 0, "trash_bytes": 0}
+    for mid, change in changes.items():
+        for kind in {a.split(":", 1)[0] for a in change.actions}:
+            found[kind] += 1
+        if "trash" in change.actions:
+            found["trash_bytes"] += states[mid].size
+    return found
 
 
 def _needed(action: str, state: mail.MessageState) -> bool:

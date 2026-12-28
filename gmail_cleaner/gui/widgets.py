@@ -216,8 +216,6 @@ class Pager(ctk.CTkFrame):
     def __init__(self, parent, page_size: int, on_size, on_turn):
         super().__init__(parent, fg_color="transparent")
         self._page, self._pages = 0, 1
-        quiet = {"fg_color": "transparent", "border_width": 1,
-                 "text_color": theme.TEXT, "hover_color": theme.HOVER}
         ctk.CTkLabel(self, text="Rows per page").pack(side="left", padx=(0, 6))
         size = ctk.CTkOptionMenu(
             self, width=80, values=[str(n) for n in self.SIZES],
@@ -226,7 +224,7 @@ class Pager(ctk.CTkFrame):
         size.pack(side="left", padx=(0, 12))
 
         def button(text, target, tooltip):
-            made = ctk.CTkButton(self, text=text, width=30, command=lambda: on_turn(target()), **quiet)
+            made = ctk.CTkButton(self, text=text, width=30, command=lambda: on_turn(target()), **theme.QUIET)
             made.pack(side="left", padx=2)
             Tooltip(made, tooltip)
             return made
@@ -264,7 +262,6 @@ class PlanSummary(ctk.CTkFrame):
     ACTIONS = (("trash", "Trash"), ("archive", "Archive"), ("label", "Label"),
                ("mark_read", "Mark read"))
     _LINE = ("gray75", "gray30")
-    _MUTED = ("gray40", "gray65")
 
     def __init__(self, parent) -> None:
         super().__init__(parent, border_width=1, border_color=self._LINE, corner_radius=8)
@@ -279,7 +276,7 @@ class PlanSummary(ctk.CTkFrame):
         body.pack(fill="x", padx=12, pady=(5, 7))
         self._stats = ctk.CTkFrame(body, fg_color="transparent")
         self._stats.grid(row=0, column=0, sticky="nsew")
-        self._message = ctk.CTkLabel(body, text="", height=40, anchor="w", text_color=self._MUTED)
+        self._message = ctk.CTkLabel(body, text="", height=40, anchor="w", text_color=theme.MUTED)
 
         self._counts, self._captions = {}, {}
         for index, (key, name) in enumerate(self.ACTIONS):
@@ -293,7 +290,7 @@ class PlanSummary(ctk.CTkFrame):
                                              font=ctk.CTkFont(size=18, weight="bold"))
             self._counts[key].grid(row=0, column=column, sticky="w")
             self._captions[key] = ctk.CTkLabel(self._stats, text=name, height=16, anchor="w",
-                                               font=ctk.CTkFont(size=12), text_color=self._MUTED)
+                                               font=ctk.CTkFont(size=12), text_color=theme.MUTED)
             self._captions[key].grid(row=1, column=column, sticky="w")
 
         # covers the totals while loading, so the box is already its full size

@@ -1,5 +1,5 @@
 """
-Run apply, resume and undo: the controls, progress and the questions around them.
+The controls and progress for running apply, resume and undo (started by flows.py).
 
 The work runs on its own thread. While it does, the app is held on the Apply tab
 (see App.set_job), so rules can't be edited and nothing else can be started.
@@ -15,7 +15,6 @@ import customtkinter as ctk
 from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import apply, gmail
-from gmail_cleaner.cmd.journal import UNDOABLE, Summary
 
 if TYPE_CHECKING:
     from .app import App
@@ -39,15 +38,13 @@ class RunPanel(ctk.CTkFrame):
 
         bar = self._bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", pady=(16, 0))
-        quiet = {"fg_color": "transparent", "border_width": 1,
-                 "text_color": theme.TEXT, "hover_color": theme.HOVER}
         self.apply_button = ctk.CTkButton(bar, text="Apply", state="disabled", command=on_apply)
         self.apply_button.pack(side="left")
         self.pause_button = ctk.CTkButton(bar, text="Pause", width=100, state="disabled",
-                                          command=self.toggle_pause, **quiet)
+                                          command=self.toggle_pause, **theme.QUIET)
         self.pause_button.pack(side="left", padx=8)
         self.cancel_button = ctk.CTkButton(bar, text="Cancel", width=100, state="disabled",
-                                           command=self.cancel, **quiet)
+                                           command=self.cancel, **theme.QUIET)
         self.cancel_button.pack(side="left")
 
         # under the buttons, each packed only when it has something to show
@@ -263,106 +260,3 @@ class RunPanel(ctk.CTkFrame):
             mb.showerror(title, str(error), parent=self.app)
             return
         self._then(result)
-
-
-def start_apply(app: "App", scope: apply.Scope) -> None:
-    """Make sure the plan on screen still holds, confirm, and apply."""
-    if app.job is not None:
-        return
-    if app.loading or not (app.snapshot and app.snapshot.plan):
-        mb.showinfo("Apply", "Wait for the plan to finish loading.", parent=app)
-        return
-    store, db_path, at = app.store, app.db_path(), app.snapshot.at
-    panel = app.apply_view.panel
-    try:
-        shown = scope.select(app.snapshot.plan)
-    except gmail.ApplyError as exc:
-        mb.showerror("Can't go ahead", str(exc), parent=app)
-        return
-    if not shown:
-        mb.showinfo("Apply", "There is nothing to change.", parent=app)
-        return
-
-    def prepared(proposal) -> None:
-        app.reload(at=at)   # show the plan as it was just worked out
-        if changed := apply.different(shown, proposal.changes):
-            mb.showwarning(
-                "The plan changed",
-                f"The rules or exclusions have changed since the plan was shown: {changed}.\n\n"
-                "Nothing was applied. Review the new plan on the Rules tab, then press Apply "
-                "again.", parent=app)
-        elif confirm(app, "Apply Rule?", _apply_message(proposal)):
-            panel.run("Applying",
-                      lambda service, call: apply.run(service, proposal, store, call),
-                      lambda outcome: _report(app, outcome, undo=False))
-
-    panel.run("Preparing",
-              lambda service, call: apply.prepare(service, db_path, store, scope, call, now=at),
-              prepared)
-
-
-def undo_apply(app: "App", summary: Summary) -> None:
-    store = app.store
-    if app.job is None and confirm(
-            app, "Undo Changes?", f"Messages to restore: {summary.count(*UNDOABLE):,}"):
-        app.apply_view.panel.run(
-            "Undoing", lambda service, call: apply.undo(service, store, summary.id, call),
-            lambda outcome: _report(app, outcome, undo=True))
-
-
-def resume_apply(app: "App", summary: Summary) -> None:
-    store = app.store
-    if app.job is None and mb.askyesno(
-            "Resume", f"Resume the apply from {formats.date_time(summary.created)} "
-            f"({summary.description}) on "
-            f"{summary.account}?\n{summary.status()}\n\n"
-            "Messages excluded since will be left alone.", parent=app, default="no"):
-        app.apply_view.panel.run(
-            "Resuming",
-            lambda service, call: apply.resume(service, store, summary.id, call),
-            lambda outcome: _report(app, outcome, undo=False))
-
-
-def _report(app: "App", outcome: apply.Outcome, undo: bool) -> None:
-    app.apply_view.panel.show_result(outcome, undo)
-    app.reload()
-
-
-def _apply_message(proposal: apply.Proposal) -> str:
-    counts = proposal.counts()
-    lines = [f"{name}: {counts[key]:,}" for key, name in (
-        ("trash", "Move To Trash"), ("archive", "Archive"), ("label", "Add Label"),
-        ("mark_read", "Mark Read")) if counts[key]]
-    return "\n".join(lines + ["", "This can be undone."])
-
-
-def confirm(app: "App", title: str, message: str) -> bool:
-    """A modal question answered Confirm or Cancel."""
-    window = ctk.CTkToplevel(app)
-    window.title(title)
-    window.resizable(False, False)
-    window.transient(app)
-    answer = []
-    ctk.CTkLabel(window, text=message, justify="left", anchor="w", font=ctk.CTkFont(size=15),
-                 width=280).pack(fill="x", padx=24, pady=(20, 16))
-    bar = ctk.CTkFrame(window, fg_color="transparent")
-    bar.pack(padx=24, pady=(0, 18))   # not filled, so the pair sits in the middle
-
-    def yes() -> None:
-        answer.append(True)
-        window.destroy()
-
-    ctk.CTkButton(bar, text="Confirm", width=110, command=yes).pack(side="left", padx=(0, 8))
-    ctk.CTkButton(bar, text="Cancel", width=110, fg_color="transparent", border_width=1,
-                  text_color=theme.TEXT, hover_color=theme.HOVER,
-                  command=window.destroy).pack(side="left")
-    window.bind("<Escape>", lambda _e: window.destroy())
-
-    def grab() -> None:
-        if window.winfo_exists():
-            window.grab_set()
-            window.focus_set()
-
-    window.after(100, grab)   # it must be visible first
-    app.wait_window(window)
-    return bool(answer)

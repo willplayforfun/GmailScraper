@@ -11,15 +11,9 @@ from pathlib import Path
 
 from common.db import open_readonly
 
-from .gmail import Caller
-
 SYSTEM_LABELS = ("INBOX", "UNREAD", "STARRED", "SENT", "DRAFT", "CHAT", "TRASH", "SPAM",
                  "CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS",
                  "CATEGORY_UPDATES", "CATEGORY_FORUMS")
-
-
-def list_labels(service, call: Caller) -> list[dict]:
-    return call(lambda: service.users().labels().list(userId="me"), "labels.list").get("labels", [])
 
 
 def _open(state_path: Path) -> sqlite3.Connection:
@@ -32,6 +26,14 @@ def _open(state_path: Path) -> sqlite3.Connection:
                                                    PRIMARY KEY (message_id, label_id));
     """)
     return conn
+
+
+def recover(state_path: Path) -> None:
+    """
+    Roll back a write that was cut off. SQLite does this on opening the file
+    writable; a read-only connection can only fail.
+    """
+    _open(state_path).close()
 
 
 def current_labels(db_path: Path, state_path: Path, message_ids) -> dict[str, set[str]]:
@@ -72,8 +74,19 @@ def current_labels(db_path: Path, state_path: Path, message_ids) -> dict[str, se
     return found
 
 
+def record_labels(state_path: Path, labels: dict[str, str]) -> None:
+    """Note labels the cleaner created (name → id): the scraped data doesn't have them."""
+    conn = _open(state_path)
+    try:
+        with conn:
+            conn.executemany("INSERT OR REPLACE INTO labels VALUES (?,?,'user')",
+                             [(i, name) for name, i in labels.items()])
+    finally:
+        conn.close()
+
+
 def record(state_path: Path, previous: dict[str, tuple[str, ...]], add: list[str],
-           remove: list[str], new_labels: dict[str, str] | None = None) -> None:
+           remove: list[str]) -> None:
     """
     Note changes just made. previous: each changed message's labels before apply,
     the starting point for one not recorded yet.
@@ -81,8 +94,6 @@ def record(state_path: Path, previous: dict[str, tuple[str, ...]], add: list[str
     conn = _open(state_path)
     try:
         with conn:
-            conn.executemany("INSERT OR REPLACE INTO labels VALUES (?,?,'user')",
-                             [(i, name) for name, i in (new_labels or {}).items()])
             for mid, labels in previous.items():
                 if conn.execute("INSERT OR IGNORE INTO touched VALUES (?)", (mid,)).rowcount:
                     conn.executemany("INSERT OR IGNORE INTO message_labels VALUES (?,?)",

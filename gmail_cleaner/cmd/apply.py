@@ -21,9 +21,9 @@ from googleapiclient.errors import HttpError
 
 from .. import formats
 from . import mail, state
-from .gmail import ApplyError, Caller, Cancelled, account_of
+from .gmail import ApplyError, Caller, Cancelled, account_of, list_labels
 from .journal import UNDOABLE, UNFINISHED, Item, Journal
-from .plan import Change, Plan, build_plan
+from .plan import Change, Plan, build_plan, totals
 from .rules import label_of
 from .store import CleanerStore
 
@@ -43,16 +43,25 @@ class Scope:
     limit: int | None = None   # the newest N
 
     def select(self, plan: Plan) -> dict[str, Change]:
-        chosen = set(plan.changes)
-        if self.rules:
-            names = {r.rule.name for r in plan.results}
-            if missing := [n for n in self.rules if n not in names]:
-                raise ApplyError(f"There is no rule called '{missing[0]}'.")
-            chosen &= {m for r in plan.results if r.rule.name in self.rules for m in r.changes}
+        changes = self._by_rule(plan) if self.rules else plan.changes
+        chosen = set(changes)
         if self.message_ids is not None:
             chosen &= self.message_ids
         ordered = sorted(chosen, reverse=True)[: self.limit]   # ids rise with time
-        return {m: plan.changes[m] for m in ordered}
+        return {m: changes[m] for m in ordered}
+
+    def _by_rule(self, plan: Plan) -> dict[str, Change]:
+        """The chosen rules' changes, without what other rules would do to the same mail."""
+        results = {r.rule.name: r for r in plan.results}
+        if missing := [n for n in self.rules if n not in results]:
+            raise ApplyError(f"There is no rule called '{missing[0]}'.")
+        actions: dict[str, set[str]] = defaultdict(set)
+        for name in self.rules:
+            for mid in results[name].changes:
+                actions[mid].update(results[name].rule.actions)
+        return {m: replace(plan.changes[m], actions=tuple(
+                    a for a in plan.changes[m].actions if a in wanted))
+                for m, wanted in actions.items()}
 
     def describe(self) -> str:
         parts = []
@@ -73,16 +82,7 @@ class Proposal:
     changes: dict[str, Change]
     items: list[Item]
     new_labels: list[str]
-    trash_bytes: int
-    plan: Plan                 # the whole fresh plan, for showing
-
-    def counts(self) -> dict[str, int]:
-        counts = {"messages": len(self.changes), "trash": 0, "archive": 0,
-                  "label": 0, "mark_read": 0}
-        for change in self.changes.values():
-            for kind in {a.split(":", 1)[0] for a in change.actions}:
-                counts[kind] += 1
-        return counts
+    totals: dict[str, int]     # see plan.totals
 
 
 @dataclass
@@ -147,12 +147,12 @@ def _plan(db_path: Path, store: CleanerStore, now: float | None = None) -> Plan:
 
 def confirmation(proposal: Proposal) -> str:
     """What the user is asked to agree to."""
-    counts = proposal.counts()
+    counts = proposal.totals
     lines = [f"Account: {proposal.account}",
              f"Applying: {proposal.description}",
              f"Messages to change: {counts['messages']:,}", ""]
     if counts["trash"]:
-        lines.append(f"Move to Trash: {counts['trash']:,} ({formats.size(proposal.trash_bytes)})")
+        lines.append(f"Move to Trash: {counts['trash']:,} ({formats.size(counts['trash_bytes'])})")
     for key, name in (("archive", "Archive"), ("label", "Label"), ("mark_read", "Mark read")):
         if counts[key]:
             lines.append(f"{name}: {counts[key]:,}")
@@ -183,47 +183,42 @@ def prepare(service, db_path: Path, store: CleanerStore, scope: Scope, call: Cal
     with exclusive(store):
         account = account_of(service, call)
         plan = _plan(db_path, store, now)
-        return _prepare(service, db_path, store, scope, call, account, plan)
-
-
-def _prepare(service, db_path, store, scope, call, account, plan) -> Proposal:
-    changes = scope.select(plan)
-    existing = {l["name"].casefold(): l["id"] for l in state.list_labels(service, call)
-                if l["type"].lower() == "user"}
-    current = state.current_labels(db_path, store.state_path, changes)
-    items, kept, new_labels = [], {}, {}
-    for mid, change in changes.items():
-        if mid not in current:
-            continue
-        labels = current[mid]
-        add, remove = [], []
-        for action in change.actions:
-            if action == "trash":
-                add.append("TRASH")
-                remove.append("INBOX")
-            elif action == "archive":
-                remove.append("INBOX")
-            elif action == "mark_read":
-                remove.append("UNREAD")
-            else:
-                name = label_of(action)
-                label_id = existing.get(name.casefold())
-                if label_id is None:
-                    if name.upper() in state.SYSTEM_LABELS + ("IMPORTANT",):
-                        raise ApplyError(f"'{name}' is one of Gmail's own labels; "
-                                         "a rule can't add it.")
-                    name = new_labels.setdefault(name.casefold(), name)
-                    add.append(f"label:{name}")
+        changes = scope.select(plan)
+        existing = {l["name"].casefold(): l["id"] for l in list_labels(service, call)
+                    if l["type"].lower() == "user"}
+        current = state.current_labels(db_path, store.state_path, changes)
+        items, kept, new_labels = [], {}, {}
+        for mid, change in changes.items():
+            if mid not in current:
+                continue
+            labels = current[mid]
+            add, remove = [], []
+            for action in change.actions:
+                if action == "trash":
+                    add.append("TRASH")
+                    remove.append("INBOX")
+                elif action == "archive":
+                    remove.append("INBOX")
+                elif action == "mark_read":
+                    remove.append("UNREAD")
                 else:
-                    add.append(label_id)
-        add = tuple(dict.fromkeys(a for a in add if a not in labels))
-        remove = tuple(dict.fromkeys(r for r in remove if r in labels))
-        if add or remove:
-            items.append(Item(mid, add, remove, tuple(sorted(labels)), "planned"))
-            kept[mid] = change
-    trash_bytes = sum(plan.states[m].size for m, c in kept.items() if "trash" in c.actions)
-    return Proposal(account, scope.describe(), kept, items, sorted(new_labels.values()),
-                    trash_bytes, plan)
+                    name = label_of(action)
+                    label_id = existing.get(name.casefold())
+                    if label_id is None:
+                        if name.upper() in state.SYSTEM_LABELS + ("IMPORTANT",):
+                            raise ApplyError(f"'{name}' is one of Gmail's own labels; "
+                                             "a rule can't add it.")
+                        name = new_labels.setdefault(name.casefold(), name)
+                        add.append(f"label:{name}")
+                    else:
+                        add.append(label_id)
+            add = tuple(dict.fromkeys(a for a in add if a not in labels))
+            remove = tuple(dict.fromkeys(r for r in remove if r in labels))
+            if add or remove:
+                items.append(Item(mid, add, remove, tuple(sorted(labels)), "planned"))
+                kept[mid] = change
+        return Proposal(account, scope.describe(), kept, items, sorted(new_labels.values()),
+                        totals(kept, plan.states))
 
 
 def run(service, proposal: Proposal, store: CleanerStore, call: Caller) -> Outcome:
@@ -250,10 +245,11 @@ def resume(service, store: CleanerStore, apply_id: int, call: Caller) -> Outcome
         _same_account(service, call, summary.account)
         excluded = store.load_exclusions()
         held = [i for i in journal.items(apply_id, *UNFINISHED) if i.message_id in excluded]
-        # one that may already have been applied stays "sent", so it can be undone
-        journal.mark(apply_id, [i.message_id for i in held if i.state != "sent"], "skipped",
-                     "excluded")
-        return _send(service, journal, store, apply_id, call, {i.message_id for i in held})
+        # one that may already have been applied is held, so it can still be undone
+        for was_sent, new_state in ((True, "held"), (False, "skipped")):
+            journal.mark(apply_id, [i.message_id for i in held if (i.state == "sent") == was_sent],
+                         new_state, "excluded")
+        return _send(service, journal, store, apply_id, call)
 
 
 def undo(service, store: CleanerStore, apply_id: int, call: Caller) -> Outcome:
@@ -290,7 +286,7 @@ def _same_account(service, call: Caller, account: str) -> None:
 def _ensure_labels(service, call: Caller, names: list[str]) -> dict[str, str]:
     """name → id for each, creating the missing ones. Only ever maps to user labels."""
     def existing() -> dict[str, str]:
-        return {l["name"].casefold(): l["id"] for l in state.list_labels(service, call)
+        return {l["name"].casefold(): l["id"] for l in list_labels(service, call)
                 if l["type"].lower() == "user"}
 
     have, ids = existing(), {}
@@ -310,21 +306,19 @@ def _ensure_labels(service, call: Caller, names: list[str]) -> dict[str, str]:
     return ids
 
 
-def _send(service, journal: Journal, store: CleanerStore, apply_id: int, call: Caller,
-          leave: set[str] = frozenset()) -> Outcome:
+def _send(service, journal: Journal, store: CleanerStore, apply_id: int,
+          call: Caller) -> Outcome:
     outcome = Outcome(apply_id)
-
-    def unfinished() -> list[Item]:
-        return [i for i in journal.items(apply_id, *UNFINISHED) if i.message_id not in leave]
-
     try:
-        names = sorted({a.removeprefix("label:") for i in unfinished() for a in i.add
-                        if a.startswith("label:")})
+        names = sorted({name for i in journal.items(apply_id, *UNFINISHED) for a in i.add
+                        if (name := label_of(a)) is not None})
         created = _ensure_labels(service, call, names) if names else {}
         if created:
+            # now, not with the first change: a resume wouldn't know these names
+            state.record_labels(store.state_path, created)
             journal.resolve_labels(apply_id, created)
-        _modify(service, journal, store, unfinished(), call, outcome,
-                sending="sent", sent_ok="done", refused="failed", new_labels=created)
+        _modify(service, journal, store, journal.items(apply_id, *UNFINISHED), call, outcome,
+                sending="sent", sent_ok="done", refused="failed")
     except Cancelled:
         outcome.cancelled = True
     except ApplyError as exc:
@@ -342,7 +336,7 @@ def _batch_size(total: int) -> int:
 
 def _modify(service, journal: Journal, store: CleanerStore, items: list[Item], call: Caller,
             outcome: Outcome, sending: str, sent_ok: str, refused: str,
-            prefix: str = "", new_labels: dict[str, str] | None = None) -> None:
+            prefix: str = "") -> None:
     """
     Send the items in batches of identical changes, several requests at a time.
     Only this thread writes the journal: `sending` before a request is started and
@@ -405,9 +399,11 @@ def _modify(service, journal: Journal, store: CleanerStore, items: list[Item], c
                     except ApplyError as exc:     # including Cancelled
                         ended = exc
                     else:                         # recorded even if another has failed
-                        journal.mark(outcome.apply_id, ids, sent_ok)
+                        # the record first: until the journal says otherwise, resume or
+                        # undo will send these again and record them then
                         state.record(store.state_path, {m: before[m] for m in ids}, list(add),
-                                     list(remove), new_labels)
+                                     list(remove))
+                        journal.mark(outcome.apply_id, ids, sent_ok)
                         outcome.done += len(ids)
                         finished += len(ids)
                         call.report(what, finished, total)

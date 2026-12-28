@@ -28,9 +28,6 @@ class CleanerSettingsDialog(SettingsDialog):
         ctk.CTkCheckBox(self, text="Always add Starred filter to new rules",
                         variable=self._starred_var, checkbox_width=18,
                         checkbox_height=18).pack(anchor="w", padx=20, pady=(6, 0))
-        ctk.CTkLabel(self, text='Adds "Starred is No", which you can remove from any rule.',
-                     font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
-                     anchor="w").pack(fill="x", padx=20)
 
     def _default_rules_dir(self) -> Path:
         """Follows the data directory as typed, not only as saved."""

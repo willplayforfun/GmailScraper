@@ -2,8 +2,11 @@
 import builtins
 import json
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -190,15 +193,15 @@ def planned(box):
 
 def states(box, apply_id=1):
     return {i.message_id: i.state for i in box.journal.items(
-        apply_id, "planned", "sent", "done", "failed", "skipped", "undoing", "undone")}
+        apply_id, "planned", "sent", "held", "done", "failed", "skipped", "undoing", "undone")}
 
 
 def test_apply_then_undo_restores_exactly(box):
     before = box.service.snapshot()
     proposal = prepare(box)
     assert proposal.new_labels == ["News"]
-    assert proposal.counts() == {"messages": 4, "trash": 3, "archive": 1, "label": 1, "mark_read": 0}
-    assert proposal.trash_bytes == 3000
+    assert proposal.totals == {"messages": 4, "trash": 3, "archive": 1, "label": 1, "mark_read": 0,
+                               "trash_bytes": 3000}
     text = apply.confirmation(proposal)
     assert ME in text and "News" in text and "Move to Trash: 3" in text
     assert not box.service.writes()                       # preparing changes nothing
@@ -566,3 +569,71 @@ def test_eta_ignores_paused_time_and_counts_down():
     eta.tick(105, False)
     assert eta.left() == 35
     assert [formats.duration(s) for s in (0.2, 75, 3700)] == ["1s", "1m 15s", "1h 1m"]
+
+
+def test_a_cut_off_write_to_the_label_record_is_recovered(box):
+    run(box)
+    subprocess.run([sys.executable, "-c", f"""
+import os, sqlite3
+c = sqlite3.connect({str(box.store.state_path)!r}, isolation_level=None)
+c.execute('PRAGMA cache_size=1')
+c.execute('BEGIN IMMEDIATE')
+c.executemany('INSERT INTO message_labels VALUES (?,?)', [(f'm{{i}}', 'x' * 200) for i in range(3000)])
+os._exit(9)
+"""])
+    assert Path(f"{box.store.state_path}-journal").exists()
+    assert planned(box) == {}
+
+
+def test_the_label_record_is_saved_before_the_journal_says_done(box, monkeypatch):
+    def killed(*_a, **_k):
+        raise Crash()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(apply.state, "record", killed)
+        with pytest.raises(Crash):
+            run(box)
+    assert "done" not in states(box).values()
+    apply.resume(box.service, box.store, 1, Caller())
+    assert planned(box) == {}
+
+
+def test_an_excluded_unconfirmed_message_is_held_and_can_be_undone(box, monkeypatch):
+    def fail(method, args, after):
+        if method == "modify" and after:
+            raise http_error(500)
+
+    box.service.faults.append(fail)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    run(box, apply.Scope(rules=("bin",)))
+    box.service.faults.clear()
+    sent = next(m for m, s in states(box).items() if s == "sent")
+    box.store.set_excluded([sent], True)
+    assert apply.resume(box.service, box.store, 1, Caller()).remaining == 0
+    assert states(box)[sent] == "held"
+    assert not box.journal.summaries()[0].can_resume
+    apply.undo(box.service, box.store, 1, Caller())
+    assert box.service.snapshot() == {m: frozenset(h) for m, (_, h) in START.items()}
+
+
+def test_one_rule_applies_only_its_own_actions(box):
+    (box.store.rules_dir / "default.json").write_text(json.dumps({"rules": [
+        {"name": "file", "match": {"from": "news@x.com"}, "actions": ["archive"]},
+        {"name": "read", "match": {"from": "news@x.com"}, "actions": ["label:News"]}]}))
+    assert prepare(box, apply.Scope(rules=("file",))).changes["d"].actions == ("archive",)
+    both = prepare(box, apply.Scope(rules=("file", "read"))).changes["d"]
+    assert set(both.actions) == {"archive", "label:News"}
+
+
+def test_being_offline_does_not_start_a_sign_in(tmp_path, monkeypatch):
+    from google.auth.exceptions import TransportError
+
+    from common import auth
+
+    def offline(*_a):
+        raise TransportError("no network")
+
+    monkeypatch.setattr(auth, "load_credentials", offline)
+    monkeypatch.setattr(auth, "authorize", lambda *a, **k: pytest.fail("opened the browser"))
+    with pytest.raises(gmail.ApplyError, match="reach Google"):
+        gmail.connect(tmp_path)

@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import state
+
 # Never part of a plan's candidates: already thrown away
 _GONE = "EXISTS (SELECT 1 FROM message_labels g WHERE g.message_id = m.id AND g.label_id IN ('TRASH','SPAM'))"
 _DAY_MS = 86_400_000
@@ -83,6 +85,7 @@ def _overlay(conn: sqlite3.Connection, state_path: Path | None) -> None:
     """
     if state_path is None or not Path(state_path).exists():
         return
+    state.recover(Path(state_path))
     conn.execute("ATTACH ? AS live", (_uri(state_path),))
     conn.executescript("""
         CREATE TEMP TABLE labels AS
@@ -134,8 +137,8 @@ def open_mail(db_path: Path, index_path: Path, refresh: bool = True,
         _overlay(conn, state_path)
     except sqlite3.DatabaseError as exc:
         conn.close()
-        raise OSError(f"Couldn't read the record of applied changes ({exc}). "
-                      f"Delete {state_path} and try again.") from exc
+        raise OSError(f"Couldn't read the record of applied changes at {state_path} ({exc}). "
+                      "Deleting it would make plans forget what has been applied.") from exc
     except BaseException:
         conn.close()
         raise

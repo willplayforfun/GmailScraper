@@ -177,7 +177,7 @@ class App(ctk.CTk):
         self.history_view.refresh()
 
     def _say(self, text: str, error: bool = False) -> None:
-        colour = theme.ERROR if error else ("gray40", "gray65")
+        colour = theme.ERROR if error else theme.MUTED
         self.status.configure(text=text, text_color=colour)
         if text:   # takes no room when there's nothing to say
             self.status.pack(fill="x", padx=12, before=self.tabs)
