@@ -63,6 +63,15 @@ class CleanerStore:
         rules[index] = data
         _write_json(path, {"rules": rules})
 
+    def duplicate_rule(self, name: str) -> str:
+        """Copy a rule, as written, to just after it; returns the copy's name."""
+        loaded = self.load_rules()
+        path, rules, index = self._locate(name, loaded)
+        new_name = unique_name(f"{name} (copy)", {r.name for r in loaded})
+        rules.insert(index + 1, {**rules[index], "name": new_name})
+        _write_json(path, {"rules": rules})
+        return new_name
+
     def delete_rule(self, name: str) -> None:
         path, rules, index = self._locate(name, self.load_rules())
         del rules[index]

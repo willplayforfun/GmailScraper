@@ -1,7 +1,10 @@
 """Everything the screens show, loaded off the Tk thread."""
+import queue
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.plan import Plan, build_plan
@@ -19,14 +22,71 @@ class Snapshot:
     gmail_labels: list[str] = field(default_factory=list)   # labels that exist
     labels: list[str] = field(default_factory=list)         # plus ones rules would create
     at: float = 0.0                    # the time ages in the plan are measured from
+    partial: bool = False              # senders only; the plan is still being worked out
 
 
-def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None) -> Snapshot:
+class Loader:
+    """
+    Runs loads off the Tk thread, one at a time. A request made while one is
+    running waits for it, replacing any already waiting, and only the results of
+    the newest request are handed back.
+    """
+
+    def __init__(self) -> None:
+        self._results: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._waiting = None
+        self._running = False
+        self._newest = 0
+
+    def request(self, work: Callable[[Callable], object]) -> None:
+        """work(emit) returns the result; it can emit earlier ones on the way."""
+        with self._lock:
+            self._newest += 1
+            self._waiting = (self._newest, work)
+            if self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def results(self):
+        """What has arrived for the newest request."""
+        while True:
+            try:
+                number, result = self._results.get_nowait()
+            except queue.Empty:
+                return
+            if number == self._newest:
+                yield result
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                if self._waiting is None:
+                    self._running = False
+                    return
+                (number, work), self._waiting = self._waiting, None
+
+            def emit(result, number=number) -> None:
+                self._results.put((number, result))
+
+            try:
+                emit(work(emit))
+            except Exception as exc:  # anything must still reach the screen
+                emit(exc)
+
+
+def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None,
+                  on_senders: Callable[[Snapshot], None] | None = None) -> Snapshot:
+    """on_senders is given a partial snapshot as soon as the senders are known."""
     at = time.time() if at is None else at
     conn = mail.open_mail(db_path, store.index_path, state_path=store.state_path)
     try:
         senders = mail.sender_stats(conn)
         gmail_labels = sorted(mail.user_label_names(conn), key=str.casefold)
+        if on_senders:
+            on_senders(Snapshot(senders, {}, None, {}, gmail_labels=gmail_labels,
+                                labels=gmail_labels, at=at, partial=True))
         order = {mid: i for i, mid in enumerate(mail.newest_ids(conn))}
         try:
             plan = build_plan(conn, store.load_rules(), store.load_exclusions(), now=at)

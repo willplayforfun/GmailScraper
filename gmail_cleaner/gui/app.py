@@ -1,8 +1,6 @@
 """Main window of the cleaner. Gmail is only touched from the Apply tab."""
 import argparse
-import queue
 import sys
-import threading
 import tkinter as tk
 from pathlib import Path
 
@@ -19,7 +17,7 @@ from .apply_view import ApplyView
 from .history_view import HistoryView
 from .plan_view import PlanView
 from .senders_view import SendersView
-from .session import Snapshot, load_snapshot
+from .session import Loader, Snapshot, load_snapshot
 from .settings_dialog import CleanerSettingsDialog
 from .widgets import PlanSummary, style_tables
 
@@ -46,8 +44,10 @@ class App(ctk.CTk):
             self.settings.data_dir = data_dir   # for this run only
         self.store = CleanerStore(self.settings.data_root(), self.settings.rules_dir)
         self.snapshot: Snapshot | None = None
-        self._results: queue.Queue = queue.Queue()
-        self._generation = 0
+        self._loader = Loader()
+        # What the reload under way will change, shown as such until it arrives
+        self.updating_senders: set[str] = set()   # casefolded addresses
+        self.updating_rules: set[str] = set()     # names, including ones just added
         self.loading = False   # the plan on screen is about to be replaced
         self.job = None        # the apply or undo in progress
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -123,40 +123,70 @@ class App(ctk.CTk):
         self.reload_button.configure(state=state)
         self.apply_view.set_locked(job is not None)
 
-    def reload(self, at: float | None = None) -> None:
-        """Re-read rules and mail in the background."""
+    def reload(self, at: float | None = None, senders=(), rules=()) -> None:
+        """
+        Re-read rules and mail in the background. senders and rules: those the
+        change just made affects, marked on screen straight away.
+        """
         self.loading = True
-        self._generation += 1
-        generation, db_path, store = self._generation, self.db_path(), self.store
-        self._say("Working out the plan…")
+        db_path, store = self.db_path(), self.store
+        self.updating_senders.update(a.casefold() for a in senders)
+        self.updating_rules.update(rules)
+        self.summary.show_loading()
         if self.snapshot is None:   # nothing to show meanwhile; later reloads keep the old data
-            self.summary.show_loading()
             self.senders.set_loading(True)
             self.plan_view.set_loading(True)
             self.apply_view.set_loading(True)
+        else:
+            self.senders.mark_updating()
+            self.plan_view.mark_updating()
+            self.apply_view.mark_updating()
 
-        def work() -> None:
-            try:
-                result = load_snapshot(db_path, store, at)
-            except Exception as exc:  # anything else must still reach the screen
-                result = exc
-            self._results.put((generation, result))
+        def work(emit):
+            return load_snapshot(db_path, store, at, on_senders=emit)
 
-        threading.Thread(target=work, daemon=True).start()
+        self._loader.request(work)
+
+    def rule_senders(self, match: dict) -> set[str]:
+        """The senders a rule's match names, by address or domain."""
+        def listed(key):
+            value = match.get(key, [])
+            return [v.casefold() for v in ([value] if isinstance(value, str) else value)]
+
+        found = set(listed("from"))
+        domains = [d.lstrip("@") for d in listed("from_domain")]
+        if domains and self.snapshot:
+            suffixes = tuple(mark + d for d in domains for mark in "@.")
+            found.update(r["from_addr"] for r in self.snapshot.senders
+                         if r["from_addr"].casefold().endswith(suffixes))
+        return found
+
+    def result_senders(self, results) -> set[str]:
+        """The senders of the messages these rule results matched."""
+        plan = self.snapshot.plan if self.snapshot else None
+        return {plan.states[m].from_addr for r in results for m in r.matched} if plan else set()
 
     def _poll(self) -> None:
         try:
-            while True:
-                generation, result = self._results.get_nowait()
-                if generation == self._generation:
+            for result in self._loader.results():
+                if not isinstance(result, Snapshot) or not result.partial:
                     self._show(result)
-        except queue.Empty:
-            pass
+                elif self.snapshot is None or self.snapshot.partial:
+                    self._show_senders(result)
         finally:
             self.after(100, self._poll)
 
+    def _show_senders(self, snapshot: Snapshot) -> None:
+        """The first part of a first load: browse senders while the plan is worked out."""
+        self.snapshot = snapshot
+        self.senders.set_loading(False)
+        self.senders.refresh()
+        self.history_view.refresh()
+
     def _show(self, result) -> None:
         self.loading = False
+        self.updating_senders.clear()
+        self.updating_rules.clear()
         self.senders.set_loading(False)
         self.plan_view.set_loading(False)
         self.apply_view.set_loading(False)
@@ -187,6 +217,8 @@ class App(ctk.CTk):
     def directories_changed(self) -> None:
         self.store = CleanerStore(self.settings.data_root(), self.settings.rules_dir)
         self.snapshot = None
+        self.updating_senders.clear()
+        self.updating_rules.clear()
         self.senders.refresh()      # empty both screens: their rows are from the old folder
         self.plan_view.refresh()
         self.apply_view.panel.clear_result()

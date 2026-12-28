@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 _PAGE_SIZE = 100
 _SAMPLES = 40
+_UPDATING = "Updating…"
 
 
 class SendersView(ctk.CTkFrame):
@@ -84,6 +85,12 @@ class SendersView(ctk.CTkFrame):
     def set_loading(self, loading: bool) -> None:
         self.table.set_loading(loading)
 
+    def mark_updating(self) -> None:
+        """Say which senders' plans are about to change."""
+        for iid, address in self._shown.items():
+            if address.casefold() in self.app.updating_senders:
+                self.table.set_cell(iid, "planned", _UPDATING)
+
     def refresh(self) -> None:
         snapshot = self.app.snapshot
         if snapshot is None:
@@ -100,10 +107,16 @@ class SendersView(ctk.CTkFrame):
             planned = snapshot.planned_by_sender.get(address, 0)
             unread = r["unread"] / r["messages"]
             name = formats.one_line(r["from_name"])
+            if address.casefold() in self.app.updating_senders:
+                shown_planned = _UPDATING
+            elif snapshot.partial:
+                shown_planned = "…"
+            else:
+                shown_planned = f"{planned:,}" if planned else ""
             rows.append((iid, (
                 address or "(no address)", name, f"{r['messages']:,}", formats.size(r["size"]),
                 f"{unread:.0%}", f"{r['inbox']:,}", formats.date(r["newest"]),
-                f"{planned:,}" if planned else "",
+                shown_planned,
             ), (address, name.casefold(), r["messages"], r["size"], unread, r["inbox"],
                 r["newest"] or 0, planned)))
         self.table.set_rows(rows)
@@ -195,11 +208,11 @@ class SendersView(ctk.CTkFrame):
             return
         form = sender_form(addresses, kind, self.app.settings.add_starred_filter, **action)
         try:
-            self.app.store.add_rule({**from_form(form), "name": suggested_name(form)})
+            name = self.app.store.add_rule({**from_form(form), "name": suggested_name(form)})
         except (ValueError, OSError) as exc:
             mb.showerror("Couldn't add rule", str(exc), parent=self)
             return
-        self.app.reload()
+        self.app.reload(senders=addresses, rules=[name])
 
     def _label_rule(self, name: str) -> None:
         self._quick_rule("organize", add_labels=True, labels=[name])

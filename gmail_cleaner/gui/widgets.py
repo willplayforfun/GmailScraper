@@ -158,6 +158,14 @@ class Table(ctk.CTkFrame):
             for position, iid in enumerate(self._order):
                 self.tree.move(iid, "", position)
 
+    def set_cell(self, iid: str, column: str, value: str) -> None:
+        """Change one cell where it is, without moving anything."""
+        values = list(self._values[iid])
+        values[self.columns.index(column)] = value
+        self._values[iid] = tuple(values)
+        if self.tree.exists(iid):
+            self.tree.set(iid, column, value)
+
     def hide_columns(self, hidden) -> None:
         """Hide these columns. Ignored if that would leave none."""
         shown = [c for c in self.columns if c not in hidden] or self.columns
@@ -245,6 +253,23 @@ class Table(ctk.CTkFrame):
         if self._sorted:
             column, descending = self._sorted
             self._order.sort(key=lambda i: self._sort_keys[i][column], reverse=descending)
+
+
+    def iids(self) -> list[str]:
+        return list(self._order)
+
+
+def mark_rules(table: Table, names) -> None:
+    """In a rule list, show "…" for these rules' changes, adding any not there yet."""
+    present = set(table.iids())
+    new = []
+    for name in sorted(names):
+        iid = "r:" + name
+        if iid in present:
+            table.set_cell(iid, "changes", "…")
+        else:
+            new.append((iid, (name, "…"), ()))
+    table.append_rows(new)
 
 
 class Pager(ctk.CTkFrame):

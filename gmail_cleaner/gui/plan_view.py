@@ -10,7 +10,7 @@ from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
 
 from .rule_menu import RuleMenu
-from .widgets import Table, TextPane, popup_menu, style_menu
+from .widgets import Table, TextPane, mark_rules, popup_menu, style_menu
 
 if TYPE_CHECKING:
     from .app import App
@@ -74,6 +74,9 @@ class PlanView(ctk.CTkFrame):
         self.rules.set_loading(loading)
         self.messages.set_loading(loading)
 
+    def mark_updating(self) -> None:
+        mark_rules(self.rules, self.app.updating_rules)
+
     def refresh(self) -> None:
         plan = self.plan
         if plan is None:
@@ -84,7 +87,8 @@ class PlanView(ctk.CTkFrame):
                      for r in plan.results]
             rows += [(_EXCLUDED, ("Excluded by you", f"{len(plan.excluded):,}"), ())]
             self.rules.set_rows(rows)
-            present = {r[0] for r in rows}
+            self.mark_updating()
+            present = set(self.rules.iids())
             self._current = tuple(i for i in self._current if i in present) or (_ALL,)
             self.rules.tree.selection_set(self._current)
         self._fill()
@@ -123,8 +127,10 @@ class PlanView(ctk.CTkFrame):
             ids = plan.changes
         elif results:
             ids = set().union(*(r.changes for r in results))
-        else:
+        elif _EXCLUDED in self._current:
             ids = plan.excluded
+        else:
+            ids = []   # a rule still being worked out
         order = self.app.snapshot.order
         return sorted((i for i in ids if i in order), key=order.__getitem__)
 
@@ -231,12 +237,13 @@ class PlanView(ctk.CTkFrame):
         chosen = self.messages.selected()
         if not chosen:
             return
+        senders = {self.plan.states[m].from_addr for m in chosen if m in self.plan.states}
         try:
             self.app.store.set_excluded(chosen, self._current != (_EXCLUDED,))
         except (ValueError, OSError) as exc:
             mb.showerror("Couldn't save", str(exc), parent=self)
             return
-        self.app.reload()
+        self.app.reload(senders=senders)
 
     def delete_selected_rules(self) -> None:
         self.rule_menu.delete()

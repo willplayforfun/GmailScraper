@@ -203,10 +203,16 @@ class RuleDialog(ctk.CTkToplevel):
             form.labels, form.conditions = labels, self.builder.conditions()
             data = from_form(form)
             data["name"] = data["name"] or unique_name(suggested_name(form), self._taken)
+            senders = self.app.rule_senders(data["match"])
             if self.replacing:
+                plan = self.app.snapshot.plan if self.app.snapshot else None
+                if plan:   # the senders it reached before the edit change too
+                    senders |= self.app.result_senders(
+                        r for r in plan.results if r.rule.name == self.replacing)
                 self.app.store.replace_rule(self.replacing, data)
+                name = self.replacing
             else:
-                self.app.store.add_rule(data)
+                name = self.app.store.add_rule(data)
         except RuleError as exc:
             self._show_error(str(exc), exc.where)
             return
@@ -214,7 +220,7 @@ class RuleDialog(ctk.CTkToplevel):
             self._show_error(str(exc))
             return
         self.destroy()
-        self.app.reload()
+        self.app.reload(senders=senders, rules=[name])
 
 
 def new_rule_dialog(app: "App", addresses: list[str], kind: str = "trash", **action) -> RuleDialog:

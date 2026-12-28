@@ -1,6 +1,8 @@
 """Planning against a small made-up mailbox."""
 import json
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,7 +14,7 @@ from gmail_cleaner.cmd.rule_form import (Condition, RuleForm, from_form, sender_
                                          suggested_name, to_form)
 from gmail_cleaner.cmd.rules import RuleError, parse_rule
 from gmail_cleaner.cmd.store import CleanerStore
-from gmail_cleaner.gui.session import load_snapshot
+from gmail_cleaner.gui.session import Loader, load_snapshot
 
 NOW = 1_800_000_000.0
 DAY_MS = 86_400_000
@@ -266,3 +268,55 @@ def test_starred_filter_on_new_rules(db_path):
     assert "starred" not in plan_for(db_path, parse_rule(data, Path("t.json"), "t")).changes
     with pytest.raises(RuleError):
         from_form(RuleForm(conditions=[Condition("starred", "is", False)]))
+
+
+def test_sender_matching_ignores_case_through_the_index(db_path):
+    conn = open_db(str(db_path))
+    add(conn, "caps", "News@Caps.COM")
+    conn.commit()
+    conn.close()
+    plan = plan_for(db_path, rule(**{"from": "news@caps.com"}),
+                    rule("domain", from_domain="CAPS.com"))
+    assert [r.matched for r in plan.results] == [["caps"], ["caps"]]
+
+
+def test_senders_are_handed_over_before_the_plan(db_path, tmp_path):
+    early = []
+    snapshot = load_snapshot(db_path, CleanerStore(tmp_path), on_senders=early.append)
+    assert early[0].partial and early[0].plan is None
+    assert early[0].senders and not snapshot.partial
+
+
+def test_loader_runs_one_at_a_time_and_keeps_only_the_newest():
+    loader, release, ran, got = Loader(), threading.Event(), [], []
+
+    def job(name):
+        def work(emit):
+            ran.append(name)
+            release.wait(5)
+            return name
+        return work
+
+    loader.request(job("first"))
+    while not ran:
+        time.sleep(0.001)
+    loader.request(job("second"))
+    loader.request(job("third"))
+    assert ran == ["first"]          # nothing runs beside the first
+    release.set()
+    deadline = time.time() + 5
+    while not got and time.time() < deadline:
+        got += loader.results()
+    assert got == ["third"] and ran == ["first", "third"]
+
+
+def test_duplicating_a_rule_copies_it_in_place(tmp_path):
+    store = CleanerStore(tmp_path)
+    for name in ("first", "last"):
+        store.add_rule({"name": name, "match": {"from": ["a@b.com"]},
+                        "unless": [{"starred": True}], "actions": ["trash"]})
+    assert store.duplicate_rule("first") == "first (copy)"
+    assert store.duplicate_rule("first") == "first (copy) (2)"
+    assert [r.name for r in store.load_rules()] == [
+        "first", "first (copy) (2)", "first (copy)", "last"]
+    assert store.rule_data("first (copy)") == {**store.rule_data("first"), "name": "first (copy)"}

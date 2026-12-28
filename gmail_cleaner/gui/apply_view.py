@@ -11,7 +11,7 @@ from gmail_cleaner.cmd.plan import totals
 from .flows import start_apply
 from .rule_menu import RuleMenu
 from .run_panel import RunPanel
-from .widgets import Table
+from .widgets import Table, mark_rules
 
 if TYPE_CHECKING:
     from .app import App
@@ -41,6 +41,10 @@ class ApplyView(ctk.CTkFrame):
 
     def set_loading(self, loading: bool) -> None:
         self.rules.set_loading(loading)
+
+    def mark_updating(self) -> None:
+        mark_rules(self.rules, self.app.updating_rules)
+        self.refresh_scope()
 
     def refresh(self) -> None:
         plan = self.plan
@@ -107,7 +111,7 @@ class ApplyView(ctk.CTkFrame):
                 ("Archive", f"{found['archive']:,}", ""),
                 ("Add label", f"{found['label']:,}", ""),
                 ("Mark read", f"{found['mark_read']:,}", "")]
-        self.panel.show_summary(rows, "", bool(changes))
+        self.panel.show_summary(rows, "", bool(changes) and not self.app.loading)
 
     def _apply(self) -> None:
         if scope := self.scope():

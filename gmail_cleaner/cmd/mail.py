@@ -24,7 +24,7 @@ def _casefold(value):
     return "" if value is None else str(value).casefold()
 
 
-_INDEX_VERSION = 1
+_INDEX_VERSION = 2
 _INDEX_COLUMNS = ("id, thread_id, from_addr, from_name, subject, internal_date, "
                   "size_estimate, is_unread, is_starred, is_inbox")
 
@@ -64,8 +64,13 @@ def _build_index(db_path: Path, index_path: Path, stamp: str) -> None:
         conn = sqlite3.connect(Path(temporary).resolve().as_uri(), uri=True)
         try:
             conn.execute("ATTACH ? AS scraper", (_uri(db_path),))
+            conn.create_function("casefold", 1, _casefold, deterministic=True)
             with conn:
-                conn.execute(f"CREATE TABLE mail AS SELECT {_INDEX_COLUMNS} FROM scraper.messages")
+                # from_fold: sender rules compare against it, so matching needs no
+                # Python call per message and can use an index
+                conn.execute(f"CREATE TABLE mail AS SELECT {_INDEX_COLUMNS}, "
+                             "casefold(from_addr) AS from_fold FROM scraper.messages")
+                conn.execute("CREATE INDEX mail_from_fold ON mail(from_fold)")
                 conn.execute("CREATE UNIQUE INDEX mail_id ON mail(id)")
                 conn.execute("CREATE INDEX mail_sender ON mail(from_addr, internal_date)")
                 conn.execute("CREATE TABLE stamp (stamp TEXT)")
@@ -106,6 +111,7 @@ def _overlay(conn: sqlite3.Connection, state_path: Path | None) -> None:
         CREATE TEMP TABLE mail AS SELECT * FROM main.mail;
         CREATE UNIQUE INDEX temp.live_mail_id ON mail(id);
         CREATE INDEX temp.live_mail_sender ON mail(from_addr, internal_date);
+        CREATE INDEX temp.live_mail_from_fold ON mail(from_fold);
         UPDATE temp.mail SET
             is_unread = EXISTS (SELECT 1 FROM temp.message_labels l
                                 WHERE l.message_id = mail.id AND l.label_id = 'UNREAD'),
@@ -158,12 +164,12 @@ def match_sql(match: dict, now: float) -> tuple[str, list]:
     clauses, params = [], []
     for key, value in match.items():
         if key == "from":
-            clauses.append(f"casefold(m.from_addr) IN ({_marks(value)})")
+            clauses.append(f"m.from_fold IN ({_marks(value)})")
             params += value
         elif key == "from_domain":
             either = []
             for domain in value:
-                either.append("casefold(m.from_addr) LIKE ? ESCAPE '\\' OR casefold(m.from_addr) LIKE ? ESCAPE '\\'")
+                either.append("m.from_fold LIKE ? ESCAPE '\\' OR m.from_fold LIKE ? ESCAPE '\\'")
                 escaped = _like_escape(domain)
                 params += [f"%@{escaped}", f"%.{escaped}"]
             clauses.append(" OR ".join(either))
