@@ -680,3 +680,44 @@ def test_undo_message_warns_about_later_applies(box):
     later, first = box.journal.summaries()
     assert "Undo these first" in flows._undo_message(box.store, first)
     assert "Warning" not in flows._undo_message(box.store, later)
+
+
+def test_a_proposal_names_only_the_rules_it_applies(box):
+    keep = {"name": "friend", "match": {"from": "friend@x.com"}, "actions": ["keep"]}
+    idle = {"name": "idle", "match": {"from": "nobody@x.com"}, "actions": ["trash"]}
+    (box.store.rules_dir / "default.json").write_text(json.dumps({"rules": [*RULES, keep, idle]}))
+    assert prepare(box).rules == ("bin", "file")
+    assert prepare(box, apply.Scope(rules=("file", "idle"))).rules == ("file",)
+
+
+def test_archiving_moves_rules_out_of_the_plan(box):
+    second = box.store.rules_dir / "extra.json"
+    other = {"name": "other", "match": {"from": "friend@x.com"}, "actions": ["trash"]}
+    second.write_text(json.dumps({"rules": [other]}))
+
+    box.store.archive_rules(("bin", "other", "gone already"))
+    assert [r.name for r in box.store.load_rules()] == ["file"]
+    assert json.loads(box.store.archive_path.read_text()) == {"rules": [RULES[0], other]}
+    assert set(planned(box)) == {"d"}
+
+    box.store.archive_rules(("file",))   # added to what is already there
+    assert box.store.load_rules() == []
+    assert json.loads(box.store.archive_path.read_text()) == {"rules": [RULES[0], other, RULES[1]]}
+
+
+def test_the_journal_remembers_the_rules_applied(box):
+    run(box, apply.Scope(rules=("bin",)))
+    assert box.journal.summary(1).rules == ("bin",)
+    assert flows._still_there(box.store, ("bin", "file")) == ("bin", "file")
+    box.store.archive_rules(("bin",))
+    assert flows._still_there(box.store, ("bin", "file")) == ("file",)
+
+
+def test_an_older_journal_gains_the_rules_column(box):
+    run(box, apply.Scope(rules=("bin",)))
+    conn = sqlite3.connect(box.store.journal_path)
+    conn.execute("ALTER TABLE applies DROP COLUMN rules")
+    conn.close()
+    assert box.journal.summary(1).rules == ()
+    run(box, apply.Scope(rules=("file",)))
+    assert box.journal.summary(2).rules == ("file",)

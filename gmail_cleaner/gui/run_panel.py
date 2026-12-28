@@ -15,6 +15,7 @@ import customtkinter as ctk
 from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import apply, gmail
+from gmail_cleaner.cmd.rules import RuleError
 
 if TYPE_CHECKING:
     from .app import App
@@ -156,8 +157,12 @@ class RunPanel(ctk.CTkFrame):
             if self.app.job is None:   # an emptied frame would keep its old size
                 self.activity.configure(height=1)
 
-    def show_result(self, outcome: apply.Outcome, undo: bool) -> None:
-        """A box under the progress bar saying how it went."""
+    def show_result(self, outcome: apply.Outcome, undo: bool,
+                    rules: tuple[str, ...] = ()) -> None:
+        """
+        A box under the progress bar saying how it went. rules: those just applied,
+        which the box then offers to archive.
+        """
         self.clear_result()
         what = "Undo" if undo else "Apply"
         ended = "cancelled" if outcome.cancelled else "stopped" if outcome.stopped else "finished"
@@ -176,8 +181,22 @@ class RunPanel(ctk.CTkFrame):
                          f"{'Undo' if undo else 'Resume'}.")
         ctk.CTkLabel(box, text="\n".join(lines), anchor="w", justify="left",
                      wraplength=560).pack(fill="x", padx=14, pady=(0, 10))
+        if rules and not (outcome.cancelled or outcome.stopped):
+            text = "Archive rule" if len(rules) == 1 else f"Archive {len(rules):,} rules"
+            button = ctk.CTkButton(box, text=text, **theme.QUIET)
+            button.configure(command=lambda: self._archive(rules, button))
+            button.pack(anchor="w", padx=14, pady=(0, 12))
         self.progress.pack(fill="x", pady=(12, 0))
         box.pack(fill="x", pady=(14, 0))
+
+    def _archive(self, rules: tuple[str, ...], button: ctk.CTkButton) -> None:
+        try:
+            self.app.store.archive_rules(rules)
+        except (RuleError, OSError) as exc:
+            mb.showerror("Couldn't archive", str(exc), parent=self.app)
+            return
+        button.destroy()
+        self.app.reload()
 
     def toggle_pause(self) -> None:
         if self._pause.is_set():

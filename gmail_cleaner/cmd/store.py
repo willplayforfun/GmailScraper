@@ -25,6 +25,7 @@ class CleanerStore:
         self.custom_rules_dir = bool(rules_dir)
         self.rules_dir = Path(rules_dir) if rules_dir else default_rules_dir(data_root)
         self.exclusions_path = self.root / "exclusions.json"
+        self.archive_path = self.root / "archived.json"   # outside rules_dir: never loaded
         self.index_path = self.root / "mail_index.sqlite"
         self.state_path = self.root / "label_state.sqlite"   # labels the cleaner has changed
         self.journal_path = self.root / "journal.sqlite"
@@ -66,6 +67,25 @@ class CleanerStore:
         path, rules, index = self._locate(name, self.load_rules())
         del rules[index]
         _write_json(path, {"rules": rules})
+
+    def archive_rules(self, names) -> None:
+        """
+        Move these rules, as written, to archived.json. Names no longer among the
+        rules are ignored. The archive is written first, so a failure part way can
+        leave a rule in both places but never in neither.
+        """
+        sources = {r.name: r.source for r in self.load_rules() if r.name in set(names)}
+        if not sources:
+            return
+        archived = read_rule_file(self.archive_path) if self.archive_path.exists() else []
+        remaining = {}
+        for path in dict.fromkeys(sources.values()):
+            rules = read_rule_file(path)
+            archived += [d for d in rules if d["name"].strip() in sources]
+            remaining[path] = [d for d in rules if d["name"].strip() not in sources]
+        _write_json(self.archive_path, {"rules": archived})
+        for path, rules in remaining.items():
+            _write_json(path, {"rules": rules})
 
     def _locate(self, name: str, loaded: list[Rule]) -> tuple[Path, list[dict], int]:
         """The rule's file, that file's raw rules, and the rule's position among them."""

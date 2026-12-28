@@ -8,6 +8,7 @@ from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import apply, gmail
 from gmail_cleaner.cmd.journal import UNDOABLE, Journal, Summary
+from gmail_cleaner.cmd.rules import RuleError
 from gmail_cleaner.cmd.store import CleanerStore
 
 if TYPE_CHECKING:
@@ -43,7 +44,7 @@ def start_apply(app: "App", scope: apply.Scope) -> None:
         elif confirm(app, "Apply Rule?", _apply_message(proposal)):
             panel.run("Applying",
                       lambda service, call: apply.run(service, proposal, store, call),
-                      lambda outcome: _report(app, outcome, undo=False))
+                      lambda outcome: _report(app, outcome, undo=False, rules=proposal.rules))
 
     panel.run("Preparing",
               lambda service, call: apply.prepare(service, db_path, store, scope, call, now=at),
@@ -79,12 +80,22 @@ def resume_apply(app: "App", summary: Summary) -> None:
         app.apply_view.panel.run(
             "Resuming",
             lambda service, call: apply.resume(service, store, summary.id, call),
-            lambda outcome: _report(app, outcome, undo=False))
+            lambda outcome: _report(app, outcome, undo=False, rules=summary.rules))
 
 
-def _report(app: "App", outcome: apply.Outcome, undo: bool) -> None:
-    app.apply_view.panel.show_result(outcome, undo)
+def _report(app: "App", outcome: apply.Outcome, undo: bool,
+            rules: tuple[str, ...] = ()) -> None:
+    app.apply_view.panel.show_result(outcome, undo, _still_there(app.store, rules))
     app.reload()
+
+
+def _still_there(store: CleanerStore, names: tuple[str, ...]) -> tuple[str, ...]:
+    """Those of these rules not since archived, deleted or renamed."""
+    try:
+        present = {r.name for r in store.load_rules()}
+    except (RuleError, OSError):
+        return names   # archiving will say what is wrong
+    return tuple(n for n in names if n in present)
 
 
 def _apply_message(proposal: apply.Proposal) -> str:

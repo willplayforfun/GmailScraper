@@ -4,6 +4,11 @@ Rules are `*.json` files in `<data folder>/cleaner/rules/` (or the rules directo
 in settings), read in file name order.
 Rules added in the app go to `default.json`.
 
+After an apply or resume in the app, **Archive rule** moves the rules applied to
+`<data folder>/cleaner/archived.json`. On the Rules or Apply tab you can also right-click rules that
+have 0 changes and choose **Archive**. Archived rules are not loaded or shown. To bring
+one back, move its entry into a file in the rules directory (with a name no other rule has).
+
 ```json
 {
   "rules": [

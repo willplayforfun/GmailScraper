@@ -9,7 +9,7 @@ from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
 
-from .rule_dialog import edit_rule_dialog
+from .rule_menu import RuleMenu
 from .widgets import Table, TextPane, popup_menu, style_menu
 
 if TYPE_CHECKING:
@@ -34,20 +34,18 @@ class PlanView(ctk.CTkFrame):
         self.rules.pack(fill="both", expand=True)
         self.rule_info = TextPane(left, height=190)
         self.rule_info.pack(fill="x", pady=6)
+        self.rule_menu = RuleMenu(self, app, self._selected_results, self._show_all)
         buttons = ctk.CTkFrame(left, fg_color="transparent")
         buttons.pack(fill="x")
         self.edit_button = ctk.CTkButton(buttons, text="Edit rule…", width=100, state="disabled",
-                                         command=self._edit_rule)
+                                         command=self.rule_menu.edit)
         self.edit_button.pack(side="left", padx=(0, 6))
         self.delete_button = ctk.CTkButton(buttons, text="Delete rule", width=100, state="disabled",
                                            command=self.delete_selected_rules)
         self.delete_button.pack(side="left")
         self.rules.tree.bind("<Double-1>", self._double_clicked)
-        self.rules.tree.bind("<Return>", lambda _e: self._edit_rule())
+        self.rules.tree.bind("<Return>", lambda _e: self.rule_menu.edit())
         self.rules.tree.bind(theme.RIGHT_CLICK, self._show_menu)
-        self.menu = tk.Menu(self, tearoff=False)
-        self.menu.add_command(label="Edit…", command=self._edit_rule)
-        self.menu.add_command(label="Delete", command=self.delete_selected_rules)
 
         right = ctk.CTkFrame(self, fg_color="transparent")
         right.grid(row=0, column=1, sticky="nsew")
@@ -94,7 +92,7 @@ class PlanView(ctk.CTkFrame):
     def _double_clicked(self, event) -> None:
         if self.rules.tree.identify_row(event.y):
             self._rule_selected()   # the selection event may not have run yet
-            self._edit_rule()
+            self.rule_menu.edit()
 
     def _show_menu(self, event) -> None:
         row = self.rules.tree.identify_row(event.y)
@@ -103,18 +101,7 @@ class PlanView(ctk.CTkFrame):
         if row not in self.rules.selected():
             self.rules.tree.selection_set(row)
         self._rule_selected()
-        self.menu.entryconfigure("Edit…", state="normal" if len(self._selected_results()) == 1 else "disabled")
-        style_menu(self.menu, self.winfo_toplevel())
-        popup_menu(self.menu, event.x_root, event.y_root)
-
-    def _edit_rule(self) -> None:
-        results = self._selected_results()
-        if len(results) != 1:
-            return
-        try:
-            edit_rule_dialog(self.app, results[0].rule.name)
-        except (ValueError, OSError) as exc:
-            mb.showerror("Couldn't open rule", str(exc), parent=self)
+        self.rule_menu.popup(event)
 
     def _selected_results(self) -> list:
         if not self.plan:
@@ -252,23 +239,10 @@ class PlanView(ctk.CTkFrame):
         self.app.reload()
 
     def delete_selected_rules(self) -> None:
-        names = [r.rule.name for r in self._selected_results()]
-        if not names:
-            return
-        if len(names) == 1:
-            question = f"Delete the rule '{names[0]}'?"
-        else:
-            listed = "\n".join(names[:10]) + (f"\n…and {len(names) - 10} more" if len(names) > 10 else "")
-            question = f"Delete these {len(names)} rules?\n\n{listed}"
-        if not mb.askyesno("Delete rule" if len(names) == 1 else "Delete rules", question, parent=self):
-            return
-        try:
-            for name in names:
-                self.app.store.delete_rule(name)
-        except (ValueError, OSError) as exc:
-            mb.showerror("Couldn't delete", str(exc), parent=self)
+        self.rule_menu.delete()
+
+    def _show_all(self) -> None:
         self._current = (_ALL,)
-        self.app.reload()
 
 
 def _describe(match: dict) -> str:

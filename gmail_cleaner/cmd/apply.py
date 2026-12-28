@@ -88,6 +88,7 @@ class Proposal:
     items: list[Item]
     new_labels: list[str]
     totals: dict[str, int]     # see plan.totals
+    rules: tuple[str, ...]     # names of the rules whose changes these are
 
 
 @dataclass
@@ -222,8 +223,12 @@ def prepare(service, db_path: Path, store: CleanerStore, scope: Scope, call: Cal
             if add or remove:
                 items.append(Item(mid, add, remove, tuple(sorted(labels)), "planned"))
                 kept[mid] = change
+        # a "keep" rule, or one with nothing left to do, isn't being applied
+        rules = tuple(r.rule.name for r in plan.results
+                      if (not scope.rules or r.rule.name in scope.rules)
+                      and not kept.keys().isdisjoint(r.changes))
         return Proposal(account, scope.describe(), kept, items, sorted(new_labels.values()),
-                        totals(kept, plan.states))
+                        totals(kept, plan.states), rules)
 
 
 def run(service, proposal: Proposal, store: CleanerStore, call: Caller) -> Outcome:
@@ -233,7 +238,8 @@ def run(service, proposal: Proposal, store: CleanerStore, call: Caller) -> Outco
     with exclusive(store):
         journal = Journal(store.journal_path)
         _same_account(service, call, proposal.account)
-        apply_id = journal.create(proposal.account, proposal.description, proposal.items)
+        apply_id = journal.create(proposal.account, proposal.description, proposal.items,
+                                  proposal.rules)
         return _send(service, journal, store, apply_id, call)
 
 

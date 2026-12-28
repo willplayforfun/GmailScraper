@@ -47,6 +47,7 @@ class Summary:
     description: str
     undo_started: bool
     counts: dict[str, int]
+    rules: tuple[str, ...] = ()   # names of the rules applied
 
     def count(self, *states: str) -> int:
         return sum(self.counts.get(s, 0) for s in states)
@@ -84,21 +85,25 @@ class Journal:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS applies (
                     id INTEGER PRIMARY KEY, created REAL, account TEXT, description TEXT,
-                    undo_started INTEGER NOT NULL DEFAULT 0);
+                    undo_started INTEGER NOT NULL DEFAULT 0, rules TEXT NOT NULL DEFAULT '[]');
                 CREATE TABLE IF NOT EXISTS items (
                     apply_id INTEGER, message_id TEXT, adds TEXT, removes TEXT, previous TEXT,
                     state TEXT, error TEXT, PRIMARY KEY (apply_id, message_id));
             """)
+            # journals written before rule names were recorded
+            if "rules" not in [c[1] for c in conn.execute("PRAGMA table_info(applies)")]:
+                conn.execute("ALTER TABLE applies ADD COLUMN rules TEXT NOT NULL DEFAULT '[]'")
             with conn:
                 yield conn
         finally:
             conn.close()
 
-    def create(self, account: str, description: str, items: list[Item]) -> int:
+    def create(self, account: str, description: str, items: list[Item],
+               rules: tuple[str, ...] = ()) -> int:
         with self._db() as conn:
             apply_id = conn.execute(
-                "INSERT INTO applies (created, account, description) VALUES (?,?,?)",
-                (time.time(), account, description)).lastrowid
+                "INSERT INTO applies (created, account, description, rules) VALUES (?,?,?,?)",
+                (time.time(), account, description, json.dumps(rules))).lastrowid
             conn.executemany(
                 "INSERT INTO items VALUES (?,?,?,?,?,?,'')",
                 [(apply_id, i.message_id, json.dumps(i.add), json.dumps(i.remove),
@@ -146,9 +151,10 @@ class Journal:
             for apply_id, state, n in conn.execute(
                     "SELECT apply_id, state, COUNT(*) FROM items GROUP BY 1, 2"):
                 counts.setdefault(apply_id, {})[state] = n
-            return [Summary(r[0], r[1], r[2], r[3], bool(r[4]), counts.get(r[0], {}))
+            return [Summary(r[0], r[1], r[2], r[3], bool(r[4]), counts.get(r[0], {}),
+                            tuple(json.loads(r[5])))
                     for r in conn.execute(
-                        "SELECT id, created, account, description, undo_started "
+                        "SELECT id, created, account, description, undo_started, rules "
                         "FROM applies ORDER BY id DESC")]
 
     def summary(self, apply_id: int) -> Summary | None:

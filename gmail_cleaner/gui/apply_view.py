@@ -3,11 +3,13 @@ from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
+from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import apply
 from gmail_cleaner.cmd.plan import totals
 
 from .flows import start_apply
+from .rule_menu import RuleMenu
 from .run_panel import RunPanel
 from .widgets import Table
 
@@ -28,6 +30,8 @@ class ApplyView(ctk.CTkFrame):
         self.rules = Table(self, [("rule", "Rule", 170, "w"), ("changes", "Changes", 75, "e")],
                            on_select=self.refresh_scope, sortable=False, selectmode="extended")
         self.rules.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        self.rule_menu = RuleMenu(self, app, self._selected_results)
+        self.rules.tree.bind(theme.RIGHT_CLICK, self._show_menu)
         self.panel = RunPanel(self, app, on_apply=self._apply)
         self.panel.grid(row=0, column=1, sticky="new", padx=8)
 
@@ -58,6 +62,20 @@ class ApplyView(ctk.CTkFrame):
             return None
         rules = () if _ALL in selected else tuple(i.removeprefix("r:") for i in selected)
         return apply.Scope(rules=rules)
+
+    def _selected_results(self) -> list:
+        if not self.plan:
+            return []
+        chosen = self.rules.selected()
+        return [r for r in self.plan.results if "r:" + r.rule.name in chosen]
+
+    def _show_menu(self, event) -> None:
+        row = self.rules.tree.identify_row(event.y)
+        if self.app.job is not None or not row.startswith("r:"):
+            return   # rules can't be changed while something runs
+        if row not in self.rules.selected():
+            self.rules.tree.selection_set(row)
+        self.rule_menu.popup(event)
 
     def set_locked(self, locked: bool) -> None:
         """While something runs, the rule list can't be selected from or focused."""
