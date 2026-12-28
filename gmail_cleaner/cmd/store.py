@@ -1,0 +1,89 @@
+"""The cleaner's own files, under <data>/cleaner/. The scraper's data is never written."""
+import json
+import os
+from pathlib import Path
+
+from .rules import RuleError, load_rules, parse_rule, read_rule_file
+
+APP_RULES_FILE = "default.json"
+
+
+def default_rules_dir(data_root: Path) -> Path:
+    return Path(data_root) / "cleaner" / "rules"
+
+
+def unique_name(base: str, taken: set[str]) -> str:
+    name, n = base, 2
+    while name in taken:
+        name, n = f"{base} ({n})", n + 1
+    return name
+
+
+class CleanerStore:
+    def __init__(self, data_root: Path, rules_dir: str | None = None) -> None:
+        self.root = Path(data_root) / "cleaner"
+        self.custom_rules_dir = bool(rules_dir)
+        self.rules_dir = Path(rules_dir) if rules_dir else default_rules_dir(data_root)
+        self.exclusions_path = self.root / "exclusions.json"
+        self.index_path = self.root / "mail_index.sqlite"
+
+    def load_rules(self):
+        # A chosen folder that has gone missing must not read as "no rules"
+        if self.custom_rules_dir and not self.rules_dir.is_dir():
+            raise RuleError(f"There is no rules directory at {self.rules_dir}")
+        return load_rules(self.rules_dir)
+
+    def add_rule(self, data: dict) -> str:
+        """Append a rule to the app's rules file; returns the (made unique) name."""
+        path = self.rules_dir / APP_RULES_FILE
+        name = unique_name(data["name"], {r.name for r in self.load_rules()})
+        data = {**data, "name": name}
+        parse_rule(data, path, APP_RULES_FILE)  # refuse to write a rule we couldn't load
+        rules = read_rule_file(path) if path.exists() else []
+        _write_json(path, {"rules": [*rules, data]})
+        return name
+
+    def rule_data(self, name: str) -> dict:
+        """The rule as written in its file."""
+        rule = self._find(name)
+        return next(r for r in read_rule_file(rule.source) if r["name"].strip() == name)
+
+    def replace_rule(self, name: str, data: dict) -> None:
+        """Rewrite a rule where it is: same file, same position."""
+        rule = self._find(name)
+        new_name = data["name"].strip()
+        if new_name != name and any(r.name == new_name for r in self.load_rules()):
+            raise RuleError(f"There is already a rule called '{new_name}'.", "name")
+        parse_rule(data, rule.source, rule.source.name)
+        rules = [data if r["name"].strip() == name else r for r in read_rule_file(rule.source)]
+        _write_json(rule.source, {"rules": rules})
+
+    def _find(self, name: str):
+        for rule in self.load_rules():
+            if rule.name == name:
+                return rule
+        raise KeyError(name)
+
+    def delete_rule(self, name: str) -> None:
+        source = self._find(name).source
+        rules = [r for r in read_rule_file(source) if r["name"].strip() != name]
+        _write_json(source, {"rules": rules})
+
+    def load_exclusions(self) -> set[str]:
+        """Message IDs no rule may touch. A damaged file raises rather than reading as empty."""
+        if not self.exclusions_path.exists():
+            return set()
+        data = json.loads(self.exclusions_path.read_text(encoding="utf-8"))
+        return set(data["message_ids"])
+
+    def set_excluded(self, message_ids, excluded: bool) -> None:
+        ids = self.load_exclusions()
+        ids = ids | set(message_ids) if excluded else ids - set(message_ids)
+        _write_json(self.exclusions_path, {"message_ids": sorted(ids)})
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)

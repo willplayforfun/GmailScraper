@@ -1,0 +1,46 @@
+"""The cleaner's settings window."""
+from pathlib import Path
+
+import customtkinter as ctk
+
+from common.settings_dialog import SettingsDialog
+from gmail_cleaner.cmd.store import default_rules_dir
+
+
+class CleanerSettingsDialog(SettingsDialog):
+    def __init__(self, app) -> None:
+        self.app = app
+        self._rules_changed = False
+        super().__init__(app, app.settings)
+        self.transient(app)
+
+    def build_fields(self) -> None:
+        self._rules_var = self.track(ctk.StringVar(value=self.settings.rules_dir or ""))
+        self.directory_row("Rules directory", self._rules_var,
+                           default=self._default_rules_dir,
+                           placeholder="default (cleaner/rules/ in the data directory)",
+                           hint="Leave blank to use cleaner/rules/ in the data directory.")
+
+    def _default_rules_dir(self) -> Path:
+        """Follows the data directory as typed, not only as saved."""
+        typed = self._dir_var.get().strip()
+        data_root = Path(typed) if typed else type(self.settings)().data_root()
+        return default_rules_dir(data_root)
+
+    def validate(self, data_dir: str | None) -> str | None:
+        if data_dir and data_dir != self.settings.data_dir:
+            if not (Path(data_dir) / "db" / "gmail.sqlite").exists():
+                return "That folder has no db/gmail.sqlite. Choose the scraper's data folder."
+        rules_dir = self._rules_var.get().strip()
+        if rules_dir and rules_dir != self.settings.rules_dir and not Path(rules_dir).is_dir():
+            return "The rules directory doesn't exist."
+        return None
+
+    def apply(self) -> None:
+        rules_dir = self._rules_var.get().strip() or None
+        self._rules_changed = rules_dir != self.settings.rules_dir
+        self.settings.rules_dir = rules_dir
+
+    def saved(self, data_dir_changed: bool) -> None:
+        if data_dir_changed or self._rules_changed:
+            self.app.directories_changed()

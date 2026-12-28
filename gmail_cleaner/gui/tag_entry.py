@@ -1,0 +1,209 @@
+"""A tag box: chips for chosen values, and a list of suggestions as you type."""
+import tkinter as tk
+
+import customtkinter as ctk
+
+from gmail_cleaner.cmd.rules import RuleError
+
+_SUGGESTIONS = 8
+
+
+class TagEntry(ctk.CTkFrame):
+    """allow_new: whether a value that isn't among the suggestions can be entered."""
+
+    def __init__(self, parent, values=(), suggestions=(), allow_new=True, width=280,
+                 placeholder="", on_change=None) -> None:
+        entry_colours = ctk.ThemeManager.theme["CTkEntry"]
+        super().__init__(parent, fg_color=entry_colours["fg_color"], border_width=2,
+                         border_color=entry_colours["border_color"], corner_radius=6)
+        self.values = list(values)
+        self.suggestions = list(suggestions)
+        self.allow_new, self.on_change, self._width = allow_new, on_change, width
+        self._enabled = True
+        self._placeholder = placeholder
+        # chips and the borderless entry share rows inside the bordered box
+        self.entry = ctk.CTkEntry(self, border_width=0, height=22, fg_color="transparent")
+        self._chips: list = []
+        self._rows: list = []
+        self._list: tk.Listbox | None = None
+
+        self.entry.bind("<KeyRelease>", self._typed)
+        self.entry.bind("<Button-1>", lambda _e: self.after(10, self._suggest))
+        self.entry.bind("<Return>", lambda _e: (self._accept(), "break")[1])
+        self.entry.bind("<Down>", lambda _e: self._move(1))
+        self.entry.bind("<Up>", lambda _e: self._move(-1))
+        self.entry.bind("<Escape>", self._escape)
+        self.entry.bind("<BackSpace>", self._backspace)
+        # late enough for a click on the list to land first
+        self.entry.bind("<FocusOut>", lambda _e: self.after(150, self.close_list))
+        self.bind("<Destroy>", lambda _e: self.close_list())
+        self._draw_chips()
+
+    # ── values ────────────────────────────────────────────────────────────────
+
+    def get(self) -> list[str]:
+        """The chips, plus anything typed and not yet entered (never silently dropped)."""
+        pending = self.entry.get().strip().rstrip(",")
+        if not pending or not self._enabled:
+            return list(self.values)
+        known = self._known(pending)
+        if not known and not self.allow_new:
+            raise RuleError(f"'{pending}' isn't in the list.")
+        return list(dict.fromkeys([*self.values, known or pending]))
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = enabled
+        self.entry.configure(state="normal" if enabled else "disabled")
+        theme = ctk.ThemeManager.theme["CTkEntry"]
+        self.configure(fg_color=theme["fg_color"] if enabled else ("gray88", "gray19"),
+                       border_color=theme["border_color"] if enabled else ("gray80", "gray26"))
+        if not enabled:
+            self.close_list()
+        self._draw_chips()
+
+    def focus(self) -> None:
+        self.entry.focus_set()
+
+    def _known(self, text: str) -> str | None:
+        return next((s for s in self.suggestions if s.casefold() == text.casefold()), None)
+
+    def _add(self, value: str) -> None:
+        self.entry.delete(0, "end")
+        if value not in self.values:
+            self.values.append(value)
+        self.close_list()
+        self._changed()
+
+    def _remove(self, value: str) -> None:
+        self.values.remove(value)
+        self._changed()
+
+    def _changed(self) -> None:
+        self._draw_chips()
+        if self.on_change:
+            self.on_change()
+
+    def _draw_chips(self) -> None:
+        """Lay out the chips left to right, wrapping, with the entry after the last one."""
+        self.entry.pack_forget()
+        for widget in (*self._chips, *self._rows):
+            widget.destroy()
+        self._chips, self._rows = [], []
+        font = ctk.CTkFont(size=12)
+        room = self._width - 12
+        longest = max(8, room // 8 - 5)    # characters that surely fit on one row
+
+        def new_row() -> ctk.CTkFrame:
+            row = ctk.CTkFrame(self, fg_color="transparent", width=room, height=24)
+            row.pack(anchor="w", padx=6, pady=(3, 0))
+            self._rows.append(row)
+            return row
+
+        row, used = new_row(), 0
+        for value in self.values:
+            text = value if len(value) <= longest else value[:longest - 1] + "…"
+            needed = font.measure(text) + 40
+            if used and used + needed > room:
+                row, used = new_row(), 0
+            used += needed
+            chip = ctk.CTkButton(
+                self, text=f"{text}  ×", font=font, width=20, height=22, corner_radius=11,
+                fg_color=("gray80", "gray30"), hover_color=("gray70", "gray40"),
+                text_color=("gray10", "gray90"), state="normal" if self._enabled else "disabled",
+                command=lambda v=value: self._remove(v))
+            chip.pack(in_=row, side="left", padx=(0, 4))
+            chip.lift()
+            self._chips.append(chip)
+        if room - used < 90:
+            row, used = new_row(), 0
+        self.entry.configure(width=room - used,
+                             placeholder_text="" if self.values else self._placeholder)
+        self.entry.pack(in_=row, side="left")
+        self.entry.lift()
+        self._rows[-1].pack_configure(pady=(3, 3))
+
+    # ── suggestions ───────────────────────────────────────────────────────────
+
+    def _matches(self) -> list[str]:
+        wanted = self.entry.get().strip().casefold()
+        found = []
+        for s in self.suggestions:
+            if wanted in s.casefold() and s not in self.values:
+                found.append(s)
+                if len(found) == _SUGGESTIONS:
+                    break
+        return found
+
+    def _typed(self, event) -> None:
+        if event.keysym in ("Return", "Escape", "Up", "Down", "Tab", "Shift_L", "Shift_R"):
+            return
+        if self.entry.get().endswith(","):
+            self._accept()
+        else:
+            self._suggest()
+
+    def _suggest(self) -> None:
+        matches = self._matches()
+        if not matches or not self._enabled or not self.winfo_exists():
+            self.close_list()
+            return
+        window = self.winfo_toplevel()
+        if self._list is None:
+            dark = ctk.get_appearance_mode() == "Dark"
+            self._list = tk.Listbox(
+                window, takefocus=0, activestyle="none", exportselection=False,
+                background="#343638" if dark else "#ffffff",
+                foreground="#e6e6e6" if dark else "#1a1a1a",
+                selectbackground="#1f6aa5", selectforeground="#ffffff",
+                borderwidth=1, relief="solid", highlightthickness=0, font=("TkDefaultFont", 10))
+            self._list.bind("<ButtonRelease-1>",
+                            lambda e: self._add(self._list.get(self._list.nearest(e.y))))
+        self._list.delete(0, "end")
+        self._list.insert("end", *matches)
+        self._list.configure(height=len(matches))
+        window.update_idletasks()
+        x = self.winfo_rootx() - window.winfo_rootx()
+        y = self.winfo_rooty() - window.winfo_rooty() + self.winfo_height()
+        height = self._list.winfo_reqheight()
+        if y + height > window.winfo_height():   # no room below: open upwards
+            y -= height + self.winfo_height()
+        self._list.place(x=x, y=y, width=self.winfo_width())
+        self._list.lift()
+
+    def close_list(self) -> None:
+        if self._list is not None:
+            if self._list.winfo_exists():
+                self._list.destroy()
+            self._list = None
+
+    def _move(self, step: int) -> str:
+        if self._list is None:
+            self._suggest()
+        if self._list is not None:
+            chosen = self._list.curselection()
+            index = (chosen[0] + step if chosen else 0) % self._list.size()
+            self._list.selection_clear(0, "end")
+            self._list.selection_set(index)
+        return "break"
+
+    def _accept(self) -> None:
+        """Enter: the highlighted suggestion, else what was typed."""
+        typed = self.entry.get().strip().rstrip(",").strip()
+        if self._list is not None and self._list.curselection():
+            self._add(self._list.get(self._list.curselection()[0]))
+        elif typed and self._known(typed):
+            self._add(self._known(typed))
+        elif typed and self.allow_new:
+            self._add(typed)
+        elif typed and self._matches():
+            self._add(self._matches()[0])
+
+    def _escape(self, _event):
+        if self._list is None:
+            return None          # let the window have it
+        self.close_list()
+        return "break"
+
+    def _backspace(self, _event) -> None:
+        if not self.entry.get() and self.values and self._enabled:
+            self._remove(self.values[-1])

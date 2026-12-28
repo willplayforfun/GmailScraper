@@ -14,16 +14,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = ["customtkinter"]
+gui = ["customtkinter", "pillow"]
 dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["gmail_scraper*", "common*"]
-exclude = ["gmail_scraper.tests*", "gmail_scraper.bundle*", "gmail_scraper.resources*", "common.tests*"]
+include = ["gmail_scraper*", "gmail_cleaner*", "common*"]
+exclude = ["gmail_scraper.tests*", "gmail_scraper.bundle*", "gmail_scraper.resources*", "common.tests*", "gmail_cleaner.tests*"]
 
 [tool.pytest.ini_options]
-testpaths = ["common/tests", "gmail_scraper/tests"]
+testpaths = ["common/tests", "gmail_scraper/tests", "gmail_cleaner/tests"]
 pythonpath = ["."]
 # lets each tool have its own tests/ with repeated file names
 addopts = "--import-mode=importlib"

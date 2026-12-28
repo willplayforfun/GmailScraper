@@ -1,0 +1,210 @@
+"""Planning against a small made-up mailbox."""
+import json
+from pathlib import Path
+
+import pytest
+
+from common.db import open_db
+from gmail_cleaner.cmd import mail
+from gmail_cleaner.cmd.plan import build_plan
+from gmail_cleaner.cmd.rule_form import (Condition, RuleForm, from_form, sender_form,
+                                         suggested_name, to_form)
+from gmail_cleaner.cmd.rules import RuleError, parse_rule
+from gmail_cleaner.cmd.store import CleanerStore
+
+NOW = 1_800_000_000.0
+DAY_MS = 86_400_000
+
+
+def add(conn, mid, sender, subject="Hello", age_days=400, thread=None, labels=(),
+        starred=0, inbox=1, unread=0, body="text"):
+    conn.execute(
+        "INSERT INTO messages(id, thread_id, from_addr, subject, body_text, internal_date, "
+        "size_estimate, is_unread, is_starred, is_inbox, raw_path, fetched_at) "
+        "VALUES (?,?,?,?,?,?,1000,?,?,?,'x',0)",
+        (mid, thread or mid, sender, subject, body,
+         int(NOW * 1000) - age_days * DAY_MS, unread, starred, inbox))
+    for label in labels:
+        conn.execute("INSERT OR IGNORE INTO labels VALUES (?,?,?)",
+                     (label, label, "user" if label.islower() else "system"))
+        conn.execute("INSERT INTO message_labels VALUES (?,?)", (mid, label))
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    path = tmp_path / "gmail.sqlite"
+    conn = open_db(str(path))
+    add(conn, "old", "deals@shop.com", "Big SALE")
+    add(conn, "new", "deals@shop.com", age_days=3)
+    add(conn, "order", "deals@shop.com", "Your Order shipped")
+    add(conn, "starred", "deals@shop.com", starred=1)
+    add(conn, "thread", "deals@shop.com", thread="t")
+    add(conn, "reply", "me@example.com", thread="t", labels=["SENT"])
+    add(conn, "trashed", "deals@shop.com", labels=["TRASH"])
+    add(conn, "sub", "a@mail.shop.com", inbox=0)
+    add(conn, "lookalike", "a@notshop.com")
+    conn.commit()
+    conn.close()
+    return path
+
+
+def rule(name="r", actions=("trash",), unless=(), **match):
+    return parse_rule({"name": name, "match": match, "unless": list(unless),
+                       "actions": list(actions)}, Path("t.json"), "t")
+
+
+def plan_for(db_path, *rules, excluded=()):
+    conn = mail.open_mail(db_path, db_path.parent / "index.sqlite")
+    try:
+        return build_plan(conn, list(rules), set(excluded), now=NOW)
+    finally:
+        conn.close()
+
+
+def test_protections_and_domain_matching(db_path):
+    plan = plan_for(db_path, rule(from_domain="shop.com", older_than_days=30))
+    assert set(plan.changes) == {"old", "order", "sub"}
+    assert plan.results[0].protected == 2  # starred, thread I replied in
+
+
+def test_unless_keep_and_exclusions(db_path):
+    plan = plan_for(
+        db_path,
+        rule(from_domain="shop.com", unless=[{"subject_contains": "order"}]),
+        rule("keep new", actions=["keep"], newer_than_days=30),
+        excluded=["sub"])
+    assert set(plan.changes) == {"old"}
+    assert (plan.results[0].kept, plan.results[0].excluded) == (1, 1)
+
+
+def test_trash_replaces_other_actions_and_no_ops_drop(db_path):
+    plan = plan_for(
+        db_path,
+        rule("tidy", actions=["archive", "label:shopping"], from_domain="shop.com"),
+        rule("bin", subject_contains="sale"))
+    assert plan.changes["old"].actions == ("trash",)
+    assert plan.changes["sub"].actions == ("label:shopping",)  # already archived
+    assert plan.results[0].overridden == 1
+    assert plan.totals()["trash"] == 1
+
+
+def test_like_wildcards_are_literal(db_path):
+    assert not plan_for(db_path, rule(from_domain="sho_.com")).changes
+    assert not plan_for(db_path, rule(from_domain="%")).changes
+
+
+@pytest.mark.parametrize("data", [
+    {"name": "r", "match": {}, "actions": ["trash"]},
+    {"name": "r", "match": {"older_than_day": 3}, "actions": ["trash"]},
+    {"name": "r", "match": {"from": [""]}, "actions": ["trash"]},
+    {"name": "r", "match": {"older_than_days": True}, "actions": ["trash"]},
+    {"name": "r", "match": {"from": "a@b.c"}, "actions": ["delete"]},
+    {"name": "r", "match": {"from": "a@b.c"}, "actions": ["trash", "archive"]},
+    {"name": "r", "match": {"from": "a@b.c"}, "actions": ["trash"], "unles": []},
+])
+def test_bad_rules_are_rejected(tmp_path, data):
+    with pytest.raises(RuleError):
+        parse_rule(data, tmp_path / "x.json", "x")
+
+
+def test_store_round_trip(tmp_path):
+    store = CleanerStore(tmp_path)
+    data = {"name": "n", "match": {"from": "a@b.c"}, "actions": ["archive"]}
+    assert [store.add_rule(data), store.add_rule(data)] == ["n", "n (2)"]
+    store.delete_rule("n")
+    assert [r.name for r in store.load_rules()] == ["n (2)"]
+    store.set_excluded(["1", "2"], True)
+    store.set_excluded(["1"], False)
+    assert store.load_exclusions() == {"2"}
+
+
+@pytest.mark.parametrize("text", [
+    "{", json.dumps([]), '{"rules": [{"name":"a","match":{"from":"a","from":"b"},"actions":["trash"]}]}'])
+def test_one_bad_file_fails_the_load(tmp_path, text):
+    store = CleanerStore(tmp_path)
+    store.add_rule({"name": "good", "match": {"from": "a@b.c"}, "actions": ["keep"]})
+    (store.rules_dir / "bad.json").write_text(text)
+    with pytest.raises(RuleError):
+        store.load_rules()
+
+
+def test_index_follows_the_scraper_database(db_path):
+    assert "extra" not in plan_for(db_path, rule(from_domain="shop.com")).changes
+    conn = open_db(str(db_path))
+    add(conn, "extra", "x@shop.com", body="Unsubscribe here")
+    conn.commit()
+    conn.close()
+    assert "extra" in plan_for(db_path, rule(body_contains="unsubscribe")).changes
+
+
+def test_chosen_rules_dir(tmp_path):
+    chosen = tmp_path / "mine"
+    store = CleanerStore(tmp_path, str(chosen))
+    with pytest.raises(RuleError):   # missing is an error, not "no rules"
+        store.load_rules()
+    chosen.mkdir()
+    store.add_rule({"name": "n", "match": {"from": "a@b.c"}, "actions": ["keep"]})
+    assert (chosen / "default.json").exists()
+
+
+FULL_RULE = {
+    "name": "Everything", "match": {
+        "from": ["a@b.c"], "from_domain": ["b.c"], "subject_contains": ["Sale, now", "Deal"],
+        "body_contains": ["x"], "label": ["My Label"], "category": ["social", "promotions"],
+        "older_than_days": 0, "newer_than_days": 9, "larger_than_kb": 5,
+        "unread": False, "in_inbox": True},
+    "unless": [{"subject_contains": ["keep", "save"]}, {"from": ["d@e.f"]}, {"larger_than_kb": 99},
+               {"unread": True}, {"from": ["g@h.i"], "subject_contains": ["both"]}],
+    "actions": ["label:One", "label:Two", "archive", "mark_read"]}
+
+
+def test_editing_a_rule_loses_nothing():
+    again = from_form(to_form(FULL_RULE))
+    assert again["match"] == FULL_RULE["match"]
+    assert again["actions"] == FULL_RULE["actions"]
+
+    def by_text(entries):
+        return sorted(json.dumps(e, sort_keys=True) for e in entries)
+    assert by_text(again["unless"]) == by_text(FULL_RULE["unless"])
+
+
+@pytest.mark.parametrize("conditions", [
+    [],
+    [Condition("from", "is not", ["a@b.c"])],               # only a "not"
+    [Condition("from", "is", ["a@b.c"]), Condition("subject", "contains", "")],   # unfilled
+    [Condition("age", "older than", "a week")],
+    [Condition("age", "older than", "1"), Condition("age", "older than", "2")],
+])
+def test_incomplete_filters_are_refused(conditions):
+    with pytest.raises(RuleError):
+        from_form(RuleForm(conditions=conditions))
+
+
+def test_organize_needs_something_to_do():
+    with pytest.raises(RuleError):
+        from_form(sender_form(["a@b.c"], "organize"))
+
+
+def test_suggested_names():
+    assert suggested_name(RuleForm()) == "Trash mail"
+    assert suggested_name(sender_form(["a@b.c"])) == "Trash a@b.c"
+    assert suggested_name(sender_form(["a@b.c"], "organize", add_labels=True, labels=["News"])) == "Label a@b.c as News"
+
+
+def test_replace_rule_keeps_file_and_position(tmp_path):
+    store = CleanerStore(tmp_path)
+    for name in ("a", "b", "c"):
+        store.add_rule({"name": name, "match": {"from": "x@y.z"}, "actions": ["trash"]})
+    changed = {**store.rule_data("b"), "name": "B2", "actions": ["keep"]}
+    store.replace_rule("b", changed)
+    assert [r.name for r in store.load_rules()] == ["a", "B2", "c"]
+    with pytest.raises(RuleError):
+        store.replace_rule("a", {**changed, "name": "c"})
+
+
+def test_labels_count_only_when_ticked():
+    unticked = sender_form(["a@b.c"], "organize", archive=True, labels=["News"])
+    assert from_form(unticked)["actions"] == ["archive"]
+    with pytest.raises(RuleError) as error:   # ticked but empty, even with another action
+        from_form(sender_form(["a@b.c"], "organize", archive=True, add_labels=True))
+    assert error.value.where == "labels"

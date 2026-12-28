@@ -86,3 +86,22 @@ Google may ask you to configure an OAuth consent screen before letting you creat
 pip install -e ".[dev,gui]"
 pytest
 ```
+
+---
+
+# Gmail Cleaner
+
+Allows planning and executing a cleanup of the scraped mail.
+
+```bash
+python -m gmail_cleaner.gui
+```
+
+If your scraped data isn't in `data/`, set **Data directory** in the settings menu. 
+
+From the command line:
+
+```bash
+python -m gmail_cleaner.cmd senders
+python -m gmail_cleaner.cmd preview --csv plan.csv
+```

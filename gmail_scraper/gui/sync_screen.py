@@ -3,17 +3,15 @@ Main sync screen: stats, action buttons, progress bar, log panel.
 Also hosts the Settings modal (opened from the gear button).
 """
 import logging
-import os
 import queue
 import sqlite3
-import subprocess
-import sys
 import tkinter as tk
-import tkinter.filedialog as fd
 import tkinter.messagebox as mb
-from pathlib import Path
 
 import customtkinter as ctk
+
+from common.settings_dialog import SettingsDialog
+from common.tooltip import Tooltip
 
 from .settings import Settings
 from .worker import Worker
@@ -22,35 +20,6 @@ from .worker import Worker
 _POLL_MS = 120
 _STATS_MS = 5000
 _MAX_LOG_LINES = 500
-
-
-class _Tooltip:
-    """Simple hover tooltip for any tkinter widget."""
-
-    def __init__(self, widget: tk.Widget, text: str) -> None:
-        self._widget = widget
-        self._text = text
-        self._tw: tk.Toplevel | None = None
-        widget.bind("<Enter>", self._show)
-        widget.bind("<Leave>", self._hide)
-
-    def _show(self, _event=None) -> None:
-        x = self._widget.winfo_rootx() + 0
-        y = self._widget.winfo_rooty() + self._widget.winfo_height() + 4
-        self._tw = tk.Toplevel(self._widget)
-        self._tw.wm_overrideredirect(True)
-        self._tw.wm_geometry(f"+{x}+{y}")
-        lbl = tk.Label(
-            self._tw, text=self._text, justify="left",
-            background="#ffffe0", relief="solid", borderwidth=1,
-            font=("Segoe UI", 9), padx=6, pady=3,
-        )
-        lbl.pack()
-
-    def _hide(self, _event=None) -> None:
-        if self._tw:
-            self._tw.destroy()
-            self._tw = None
 
 
 def _log_colors() -> dict:
@@ -110,6 +79,7 @@ class SyncScreen(ctk.CTkFrame):
             command=self._open_settings,
         )
         gear_btn.pack(side="right", padx=8)
+        Tooltip(gear_btn, "Settings Menu")
 
         # Body padding frame
         body = ctk.CTkFrame(self, fg_color="transparent")
@@ -133,7 +103,7 @@ class SyncScreen(ctk.CTkFrame):
             btn_row, text="▶  Sync", command=lambda: self._start("run")
         )
         self._sync_btn.pack(side="left", expand=True, fill="x", padx=(0, 6))
-        _Tooltip(self._sync_btn, "Enumerate and then download all emails.")
+        Tooltip(self._sync_btn, "Enumerate and then download all emails.")
 
         self._enum_btn = ctk.CTkButton(
             btn_row, text="Enumerate",
@@ -142,7 +112,7 @@ class SyncScreen(ctk.CTkFrame):
             command=lambda: self._start("enumerate"),
         )
         self._enum_btn.pack(side="left", padx=(0, 6))
-        _Tooltip(self._enum_btn, "Retrieve a list of all emails that can be downloaded.")
+        Tooltip(self._enum_btn, "Retrieve a list of all emails that can be downloaded.")
 
         self._fetch_btn = ctk.CTkButton(
             btn_row, text="Download",
@@ -151,7 +121,7 @@ class SyncScreen(ctk.CTkFrame):
             command=lambda: self._start("fetch"),
         )
         self._fetch_btn.pack(side="left", padx=(0, 6))
-        _Tooltip(self._fetch_btn, "Download all enumerated emails.")
+        Tooltip(self._fetch_btn, "Download all enumerated emails.")
 
         self._retry_btn = ctk.CTkButton(
             btn_row, text="Retry errors", width=110,
@@ -161,7 +131,7 @@ class SyncScreen(ctk.CTkFrame):
             command=self._retry_errors,
         )
         self._retry_btn.pack(side="left", padx=(0, 6))
-        _Tooltip(self._retry_btn,
+        Tooltip(self._retry_btn,
                  "Put emails that failed to download back in the queue\n"
                  "so the next Download or Sync tries them again.")
 
@@ -173,7 +143,7 @@ class SyncScreen(ctk.CTkFrame):
             command=self._view_errors,
         )
         self._view_errors_btn.pack(side="left")
-        _Tooltip(self._view_errors_btn,
+        Tooltip(self._view_errors_btn,
                  "See which emails failed to download and why.")
 
         # Progress area (hidden while idle)
@@ -513,202 +483,54 @@ class SyncScreen(ctk.CTkFrame):
     # ── settings modal ────────────────────────────────────────────────────────
 
     def _open_settings(self) -> None:
-        SettingsDialog(self, self.settings, on_sign_out=self.on_sign_out)
+        ScraperSettingsDialog(self, self.settings, on_sign_out=self.on_sign_out)
 
 
-class SettingsDialog(ctk.CTkToplevel):
+class ScraperSettingsDialog(SettingsDialog):
     def __init__(self, parent, settings: Settings, on_sign_out) -> None:
-        super().__init__(parent)
-        self.title("Settings")
-        self.resizable(False, False)
-        self.grab_set()
+        self.on_sign_out = on_sign_out   # before the base class builds the buttons
+        super().__init__(parent, settings)
 
-        self.settings = settings
-        self.on_sign_out = on_sign_out
-        self._dirty = False
-
-        self._build_ui()
-        self._snapshot()
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
-
-        self.update_idletasks()
-        scale = ctk.ScalingTracker.get_window_scaling(self)
-        self.geometry(f"480x{round(self.winfo_reqheight() / scale)}")
-
-    # ── dirty tracking ────────────────────────────────────────────────────────
-
-    def _snapshot(self) -> None:
-        self._saved = {
-            "dir":   self._dir_var.get(),
-            "batch": self._batch_var.get(),
-            "conc":  self._conc_var.get(),
-            "spam":  self._spam_var.get(),
-        }
-        self._dirty = False
-        self._update_banner()
-
-    def _check_dirty(self, *_) -> None:
-        dirty = (
-            self._dir_var.get()  != self._saved["dir"]   or
-            self._batch_var.get() != self._saved["batch"] or
-            self._conc_var.get()  != self._saved["conc"]  or
-            self._spam_var.get()  != self._saved["spam"]
-        )
-        if dirty != self._dirty:
-            self._dirty = dirty
-            self._update_banner()
-
-    def _update_banner(self) -> None:
-        if self._dirty:
-            self._banner_inner.place(relx=0, rely=0, relwidth=1, relheight=1)
-        else:
-            self._banner_inner.place_forget()
-
-    # ── UI construction ───────────────────────────────────────────────────────
-
-    def _build_ui(self) -> None:
+    def build_fields(self) -> None:
         pad = {"padx": 20, "pady": 6}
-
-        # ── Save banner (always reserves 44px; content shown only when dirty) ──
-        banner_slot = ctk.CTkFrame(self, height=44, corner_radius=0,
-                                   fg_color="transparent")
-        banner_slot.pack(fill="x")
-        banner_slot.pack_propagate(False)
-
-        self._banner_inner = ctk.CTkFrame(
-            banner_slot, corner_radius=0,
-            fg_color=("#dbeafe", "#1e3a5f"),
-        )
-        ctk.CTkLabel(
-            self._banner_inner, text="You have unsaved changes",
-            font=ctk.CTkFont(size=12), text_color=("gray25", "gray80"),
-        ).pack(side="left", padx=16)
-        ctk.CTkButton(
-            self._banner_inner, text="Save", width=80,
-            command=self._save,
-        ).pack(side="right", padx=10, pady=6)
-        # Not placed until dirty
-
-        # ── Data directory ────────────────────────────────────────────────────
-        ctk.CTkLabel(self, text="Data directory", font=ctk.CTkFont(weight="bold"),
-                     anchor="w").pack(fill="x", **pad)
-
-        dir_row = ctk.CTkFrame(self, fg_color="transparent")
-        dir_row.pack(fill="x", padx=20, pady=(0, 6))
-
-        self._dir_var = ctk.StringVar(value=self.settings.data_dir or "")
-        self._dir_var.trace_add("write", self._check_dirty)
-        self._dir_entry = ctk.CTkEntry(dir_row, textvariable=self._dir_var,
-                                       placeholder_text="default (data/ next to exe)")
-        self._dir_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-
-        ctk.CTkButton(dir_row, text="Browse…", width=90,
-                      command=self._browse_dir).pack(side="left")
-
-        ctk.CTkLabel(self, text="Leave blank to use the default location (data/ next to the exe).",
-                     font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
-                     anchor="w").pack(fill="x", padx=20, pady=(0, 12))
-
-        ctk.CTkFrame(self, height=1, fg_color=("gray80", "gray25")).pack(
-            fill="x", padx=20, pady=4)
-
-        # ── Batch size ────────────────────────────────────────────────────────
         ctk.CTkLabel(self, text="Batch size (1–100)", anchor="w").pack(fill="x", **pad)
-        self._batch_var = ctk.StringVar(value=str(self.settings.batch_size))
-        self._batch_var.trace_add("write", self._check_dirty)
+        self._batch_var = self.track(ctk.StringVar(value=str(self.settings.batch_size)))
         ctk.CTkEntry(self, textvariable=self._batch_var, width=80).pack(
             anchor="w", padx=20, pady=(0, 6))
 
-        # ── Concurrency ───────────────────────────────────────────────────────
         ctk.CTkLabel(self, text="Max concurrency (1–20)", anchor="w").pack(fill="x", **pad)
-        self._conc_var = ctk.StringVar(value=str(self.settings.max_concurrency))
-        self._conc_var.trace_add("write", self._check_dirty)
+        self._conc_var = self.track(ctk.StringVar(value=str(self.settings.max_concurrency)))
         ctk.CTkEntry(self, textvariable=self._conc_var, width=80).pack(
             anchor="w", padx=20, pady=(0, 6))
 
-        # ── Include spam/trash ────────────────────────────────────────────────
-        self._spam_var = ctk.BooleanVar(value=self.settings.include_spam_trash)
-        self._spam_var.trace_add("write", self._check_dirty)
+        self._spam_var = self.track(ctk.BooleanVar(value=self.settings.include_spam_trash))
         ctk.CTkCheckBox(self, text="Include spam and trash",
                         variable=self._spam_var).pack(anchor="w", padx=20, pady=6)
+        self.separator()
 
-        ctk.CTkFrame(self, height=1, fg_color=("gray80", "gray25")).pack(
-            fill="x", padx=20, pady=8)
+    def build_actions(self) -> None:
+        self.action_button("Sign out", self._sign_out, pady=(0, 6), danger=True)
 
-        # ── Actions ───────────────────────────────────────────────────────────
-        ctk.CTkButton(self, text="Open data folder", fg_color="transparent",
-                      border_width=1, text_color=("gray10", "gray90"),
-                      command=self._open_data_folder).pack(fill="x", padx=20, pady=(0, 6))
+    def validate(self, data_dir: str | None) -> str | None:
+        if not _whole_number_between(self._batch_var.get(), 1, 100):
+            return "Batch size must be between 1 and 100."
+        if not _whole_number_between(self._conc_var.get(), 1, 20):
+            return "Max concurrency must be between 1 and 20."
+        return None
 
-        ctk.CTkButton(self, text="Sign out",
-                      fg_color="transparent", border_width=1,
-                      text_color=("red", "#ff453a"), border_color=("red", "#ff453a"),
-                      command=self._sign_out).pack(fill="x", padx=20, pady=(0, 20))
+    def apply(self) -> None:
+        self.settings.batch_size = int(self._batch_var.get())
+        self.settings.max_concurrency = int(self._conc_var.get())
+        self.settings.include_spam_trash = self._spam_var.get()
 
-    # ── actions ───────────────────────────────────────────────────────────────
-
-    def _browse_dir(self) -> None:
-        path = fd.askdirectory(title="Select data directory")
-        if path:
-            self._dir_var.set(path)
-
-    def _open_data_folder(self) -> None:
-        folder = self.settings.data_root()
-        folder.mkdir(parents=True, exist_ok=True)
-        if sys.platform == "win32":
-            os.startfile(str(folder))
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(folder)])
-        else:
-            subprocess.Popen(["xdg-open", str(folder)])
-
-    def _on_close(self) -> None:
-        if not self._dirty:
-            self.destroy()
-            return
-        answer = mb.askyesnocancel(
-            "Unsaved changes",
-            "You have unsaved changes. Save before closing?",
-            parent=self,
-        )
-        if answer is None:   # Cancel — stay open
-            return
-        if answer:           # Yes — save then close
-            self._save()
-        else:                # No — discard and close
-            self.destroy()
-
-    def _save(self) -> None:
-        dir_val = self._dir_var.get().strip() or None
-
-        try:
-            batch = int(self._batch_var.get())
-            assert 1 <= batch <= 100
-        except (ValueError, AssertionError):
-            mb.showerror("Invalid value", "Batch size must be between 1 and 100.", parent=self)
-            return
-
-        try:
-            conc = int(self._conc_var.get())
-            assert 1 <= conc <= 20
-        except (ValueError, AssertionError):
-            mb.showerror("Invalid value", "Max concurrency must be between 1 and 20.", parent=self)
-            return
-
-        if dir_val and dir_val != self.settings.data_dir:
+    def saved(self, data_dir_changed: bool) -> None:
+        if data_dir_changed and self.settings.data_dir:
             mb.showinfo(
                 "Data directory changed",
                 "The new data directory will be used on the next sync.\n"
                 "Existing data at the old location is not moved.",
                 parent=self,
             )
-
-        self.settings.data_dir = dir_val
-        self.settings.batch_size = batch
-        self.settings.max_concurrency = conc
-        self.settings.include_spam_trash = self._spam_var.get()
-        self.settings.save()
-        self.destroy()
 
     def _sign_out(self) -> None:
         if not mb.askyesno("Sign out",
@@ -721,3 +543,10 @@ class SettingsDialog(ctk.CTkToplevel):
             token.unlink()
         self.destroy()
         self.on_sign_out()
+
+
+def _whole_number_between(text: str, low: int, high: int) -> bool:
+    try:
+        return low <= int(text) <= high
+    except ValueError:
+        return False

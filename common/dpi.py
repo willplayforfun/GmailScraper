@@ -9,6 +9,7 @@ Desktops publish their scaling for X11/XWayland apps through the `Xft.dpi`
 X resource (KDE, GNOME, XFCE, Cinnamon all set it), so we read that.
 The `--scale` command-line option overrides detection.
 """
+import argparse
 import ctypes
 import ctypes.util
 import sys
@@ -91,3 +92,16 @@ def apply_tk_scaling(root, scale: float) -> None:
         # Tk already reflects the real DPI here; multiply, as CustomTkinter does
         current = float(root.tk.call("tk", "scaling"))
         root.tk.call("tk", "scaling", current * scale)
+
+
+def scale_arg(value: str) -> float:
+    """argparse type for a --scale option."""
+    try:
+        scale = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}")
+    if not MIN_SCALE <= scale <= MAX_SCALE:
+        raise argparse.ArgumentTypeError(
+            f"must be between {MIN_SCALE} and {MAX_SCALE}"
+        )
+    return scale

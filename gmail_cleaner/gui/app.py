@@ -1,0 +1,148 @@
+"""Main window of the cleaner. Nothing here can change Gmail yet."""
+import argparse
+import queue
+import threading
+from pathlib import Path
+
+import customtkinter as ctk
+
+from common.dpi import apply_scaling_before_root, apply_tk_scaling, scale_arg
+from common.tooltip import Tooltip
+from gmail_cleaner.cmd import mail
+from gmail_cleaner.cmd.settings import CleanerSettings
+from gmail_cleaner.cmd.store import CleanerStore
+
+from . import formats
+from .plan_view import PlanView
+from .senders_view import SendersView
+from .session import Snapshot, load_snapshot
+from .settings_dialog import CleanerSettingsDialog
+from .widgets import style_tables
+
+
+class App(ctk.CTk):
+    def __init__(self, scale_override: float | None = None, data_dir: str | None = None) -> None:
+        scale = apply_scaling_before_root(scale_override)
+        super().__init__()
+        apply_tk_scaling(self, scale)
+        self.title("Gmail Cleaner")
+        self.geometry("1150x760")
+        self.minsize(900, 600)
+        ctk.set_appearance_mode("system")
+        ctk.set_default_color_theme("blue")
+        style_tables(self)
+
+        self.settings = CleanerSettings.load()
+        if data_dir:
+            self.settings.data_dir = data_dir   # for this run only
+        self.store = CleanerStore(self.settings.data_root(), self.settings.rules_dir)
+        self.snapshot: Snapshot | None = None
+        self._results: queue.Queue = queue.Queue()
+        self._generation = 0
+
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.pack(fill="x", padx=12, pady=(10, 0))
+        settings_button = ctk.CTkButton(
+            header, text="⚙", width=36, height=28, fg_color="transparent",
+            text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
+            command=lambda: CleanerSettingsDialog(self))
+        settings_button.pack(side="right", padx=3)
+        Tooltip(settings_button, "Settings Menu")
+        reload_button = ctk.CTkButton(
+            header, text="↻", width=36, height=28, fg_color="transparent",
+            text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
+            font=ctk.CTkFont(size=18), command=self.reload)
+        reload_button.pack(side="right", padx=3)
+        Tooltip(reload_button, "Reload data and rules from disk")
+        self.summary = ctk.CTkLabel(header, text="", anchor="w",
+                                    font=ctk.CTkFont(size=14, weight="bold"))
+        self.summary.pack(side="left", fill="x", expand=True)
+        self.status = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=1100)
+
+        tabs = self.tabs = ctk.CTkTabview(self)
+        tabs.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.senders = SendersView(tabs.add("Senders"), self)
+        self.plan_view = PlanView(tabs.add("Rules"), self)
+        self.senders.pack(fill="both", expand=True)
+        self.plan_view.pack(fill="both", expand=True)
+        self.plan_view.messages.tree.bind("<Control-a>", lambda _e: self.plan_view.select_all())
+
+        self.bind("<Delete>", self._delete_pressed)   # dialogs don't pass their keys here
+        self.after(100, self._poll)
+        self.reload()
+
+    def _delete_pressed(self, _event) -> None:
+        if self.tabs.get() == "Rules":
+            self.plan_view.delete_selected_rules()
+
+    def db_path(self) -> Path:
+        return self.settings.db_path()
+
+    def open_mail(self):
+        return mail.open_mail(self.db_path(), self.store.index_path, refresh=False)
+
+    def reload(self) -> None:
+        """Re-read rules and mail in the background."""
+        self._generation += 1
+        generation, db_path, store = self._generation, self.db_path(), self.store
+        self._say("Working out the plan…")
+
+        def work() -> None:
+            try:
+                result = load_snapshot(db_path, store)
+            except Exception as exc:  # anything else must still reach the screen
+                result = exc
+            self._results.put((generation, result))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                generation, result = self._results.get_nowait()
+                if generation == self._generation:
+                    self._show(result)
+        except queue.Empty:
+            pass
+        finally:
+            self.after(100, self._poll)
+
+    def _show(self, result) -> None:
+        if isinstance(result, Exception):
+            self.snapshot = None
+            self.summary.configure(text="No mail loaded")
+            self._say(str(result), error=True)
+        else:
+            self.snapshot = result
+            if result.plan:
+                t = result.plan.totals()
+                self.summary.configure(text=(
+                    f"Plan: trash {t['trash']:,} ({formats.size(t['trash_bytes'])}) · "
+                    f"archive {t['archive']:,} · label {t['label']:,} · "
+                    f"mark read {t['mark_read']:,}"))
+            else:
+                self.summary.configure(text="No plan")
+            self._say(result.error, error=bool(result.error))
+        self.senders.refresh()
+        self.plan_view.refresh()
+
+    def _say(self, text: str, error: bool = False) -> None:
+        colour = ("red", "#ff453a") if error else ("gray40", "gray65")
+        self.status.configure(text=text, text_color=colour)
+        if text:   # takes no room when there's nothing to say
+            self.status.pack(fill="x", padx=12, before=self.tabs)
+        else:
+            self.status.pack_forget()
+
+    def directories_changed(self) -> None:
+        self.store = CleanerStore(self.settings.data_root(), self.settings.rules_dir)
+        self.snapshot = None
+        self.reload()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="gmail-cleaner-gui", description="Gmail Cleaner GUI")
+    parser.add_argument("--scale", type=scale_arg, metavar="FACTOR", help="UI scale factor")
+    parser.add_argument("--data-dir", help="The scraper's data folder, for this run only")
+    args = parser.parse_args(argv)
+    App(scale_override=args.scale, data_dir=args.data_dir).mainloop()
