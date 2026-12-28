@@ -109,10 +109,12 @@ class Table(ctk.CTkFrame):
         self.columns = [c[0] for c in columns]
         self.tree = ttk.Treeview(self, columns=self.columns, show="headings", selectmode=selectmode)
         scale = self._get_widget_scaling()
+        self._widths = {c[0]: int(c[2] * scale) for c in columns}
+        self._text_columns = {c[0] for c in columns if c[3] == "w"}
         for index, (key, heading, width, anchor) in enumerate(columns):
             command = (lambda i=index: self._sort(i)) if sortable else ""
             self.tree.heading(key, text=heading, anchor=anchor, command=command)
-            self.tree.column(key, width=int(width * scale), anchor=anchor, stretch=anchor == "w")
+            self.tree.column(key, width=self._widths[key], anchor=anchor, stretch=anchor == "w")
         bar = ctk.CTkScrollbar(self, command=self.tree.yview)
         self._bar, self.on_bottom, self._bottom_pending = bar, on_bottom, False
         self.tree.configure(yscrollcommand=self._scrolled)
@@ -127,6 +129,7 @@ class Table(ctk.CTkFrame):
         self._sort_keys: dict[str, tuple] = {}
         self._order: list[str] = []
         self._sorted: tuple[int, bool] | None = None
+        self._column_menu: tk.Menu | None = None
 
     @property
     def page_count(self) -> int:
@@ -154,6 +157,42 @@ class Table(ctk.CTkFrame):
             self._apply_sort()
             for position, iid in enumerate(self._order):
                 self.tree.move(iid, "", position)
+
+    def hide_columns(self, hidden) -> None:
+        """Hide these columns. Ignored if that would leave none."""
+        shown = [c for c in self.columns if c not in hidden] or self.columns
+        self.tree.configure(displaycolumns=shown)
+        # Tk leaves the widths as they were, so share the room out again here: to the
+        # text columns, or to all of them if those are hidden
+        stretchy = [c for c in shown if c in self._text_columns] or shown
+        spare = self.tree.winfo_width() - 2 - sum(self._widths[c] for c in shown)
+        share = max(0, spare) // len(stretchy) if self.tree.winfo_ismapped() else 0
+        for c in self.columns:
+            self.tree.column(c, stretch=c in stretchy,
+                             width=self._widths[c] + (share if c in stretchy else 0))
+
+    def popup_column_menu(self, x: int, y: int, on_change) -> None:
+        """A tick box per column; on_change(hidden) is called when one is toggled."""
+        shown = self.tree.cget("displaycolumns")
+        shown = set(self.columns if str(shown[0]) == "#all" else map(str, shown))
+        ticks = {c: tk.BooleanVar(self, c in shown) for c in self.columns}
+
+        def toggled() -> None:
+            hidden = [c for c, tick in ticks.items() if not tick.get()]
+            self.hide_columns(hidden)
+            on_change(hidden)
+
+        if self._column_menu:
+            self._column_menu.destroy()
+        menu = self._column_menu = tk.Menu(self, tearoff=False)
+        for column, tick in ticks.items():
+            last = shown == {column}      # one column has to stay
+            menu.add_checkbutton(label=self.tree.heading(column, "text"), variable=tick,
+                                 command=toggled, state="disabled" if last else "normal")
+        menu.ticks = ticks      # Tk doesn't keep the variables alive itself
+        style_menu(menu, self.winfo_toplevel())
+        menu.configure(selectcolor=menu.cget("foreground"))   # else the tick can't be seen
+        popup_menu(menu, x, y)
 
     def _scrolled(self, first: str, last: str) -> None:
         self._bar.set(first, last)

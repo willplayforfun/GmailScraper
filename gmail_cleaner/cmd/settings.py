@@ -1,5 +1,5 @@
 """The cleaner's persistent settings."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from common.settings import CommonSettings
 
@@ -8,3 +8,4 @@ from common.settings import CommonSettings
 class CleanerSettings(CommonSettings):
     rules_dir: str | None = None     # None → <data>/cleaner/rules
     add_starred_filter: bool = True  # start new rules with "Starred is No"
+    hidden_sender_columns: list[str] = field(default_factory=list)

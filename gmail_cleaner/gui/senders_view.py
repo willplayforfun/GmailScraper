@@ -9,6 +9,7 @@ from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.rule_form import from_form, sender_form, suggested_name
+from gmail_cleaner.cmd.settings import CleanerSettings
 
 from .icons import disabled_colours, icon
 from .rule_dialog import new_rule_dialog
@@ -46,6 +47,7 @@ class SendersView(ctk.CTkFrame):
         ], on_select=self._selection_changed, page_size=_PAGE_SIZE,
            on_page=self._page_changed)
         self.table.pack(fill="both", expand=True)
+        self.table.hide_columns(app.settings.hidden_sender_columns)
 
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", pady=6)
@@ -158,7 +160,20 @@ class SendersView(ctk.CTkFrame):
         button = self.label_button
         popup_menu(self.label_menu, button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
+    def _save_columns(self, hidden: list[str]) -> None:
+        self.app.settings.hidden_sender_columns = hidden
+        # from the file, so a --data-dir given for this run isn't saved along with it
+        saved = CleanerSettings.load()
+        saved.hidden_sender_columns = hidden
+        try:
+            saved.save()
+        except OSError as exc:
+            mb.showerror("Couldn't save", str(exc), parent=self)
+
     def _show_menu(self, event) -> None:
+        if self.table.tree.identify_region(event.x, event.y) == "heading":
+            self.table.popup_column_menu(event.x_root, event.y_root, self._save_columns)
+            return
         row = self.table.tree.identify_row(event.y)
         if not row:
             return
