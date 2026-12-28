@@ -1,10 +1,10 @@
-"""Unit tests for gmail_scraper.ratelimit."""
+"""Unit tests for common.ratelimit."""
 import pytest
 from unittest.mock import MagicMock, patch
 
 from googleapiclient.errors import HttpError
 
-from gmail_scraper.ratelimit import is_retryable, with_backoff
+from common.ratelimit import is_retryable, with_backoff
 
 
 def _make_http_error(status: int, retry_after: str | None = None) -> HttpError:
@@ -49,7 +49,7 @@ def test_with_backoff_succeeds_on_first_try():
 def test_with_backoff_retries_then_succeeds():
     exc = _make_http_error(429)
     fn = MagicMock(side_effect=[exc, exc, 99])
-    with patch("gmail_scraper.ratelimit.time.sleep"):
+    with patch("common.ratelimit.time.sleep"):
         result = with_backoff(fn)
     assert result == 99
     assert fn.call_count == 3
@@ -58,7 +58,7 @@ def test_with_backoff_retries_then_succeeds():
 def test_with_backoff_raises_after_max_attempts():
     exc = _make_http_error(500)
     fn = MagicMock(side_effect=exc)
-    with patch("gmail_scraper.ratelimit.time.sleep"):
+    with patch("common.ratelimit.time.sleep"):
         with pytest.raises(HttpError):
             with_backoff(fn)
     assert fn.call_count == 5
@@ -69,7 +69,7 @@ def test_with_backoff_raises_after_max_attempts():
 import json
 import time
 
-from gmail_scraper.ratelimit import RateLimitGate, rate_limit_info
+from common.ratelimit import RateLimitGate, rate_limit_info
 
 
 def _google_error(status: int, reason: str, message: str,
@@ -141,7 +141,7 @@ def test_gate_keeps_latest_retry_at_and_resets():
 def test_with_backoff_raises_rate_limit_immediately_when_asked():
     exc = _make_http_error(429)
     fn = MagicMock(side_effect=[exc, 1])
-    with patch("gmail_scraper.ratelimit.time.sleep") as sleep:
+    with patch("common.ratelimit.time.sleep") as sleep:
         with pytest.raises(HttpError):
             with_backoff(fn, retry_rate_limits=False)
     assert fn.call_count == 1
@@ -172,7 +172,7 @@ def test_http_date_retry_after_does_not_crash():
 def test_with_backoff_waits_longer_for_rate_limits():
     exc = _google_error(403, "rateLimitExceeded", "Rate Limit Exceeded")
     fn = MagicMock(side_effect=[exc, exc, exc, exc, "ok"])
-    with patch("gmail_scraper.ratelimit.time.sleep") as sleep:
+    with patch("common.ratelimit.time.sleep") as sleep:
         assert with_backoff(fn) == "ok"
     assert [c.args[0] for c in sleep.call_args_list] == [15, 30, 60, 60]
 
@@ -180,6 +180,6 @@ def test_with_backoff_waits_longer_for_rate_limits():
 def test_with_backoff_short_waits_for_server_errors():
     exc = _make_http_error(503)
     fn = MagicMock(side_effect=[exc, exc, "ok"])
-    with patch("gmail_scraper.ratelimit.time.sleep") as sleep:
+    with patch("common.ratelimit.time.sleep") as sleep:
         assert with_backoff(fn) == "ok"
     assert [c.args[0] for c in sleep.call_args_list] == [1, 2]

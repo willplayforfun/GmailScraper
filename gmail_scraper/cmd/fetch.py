@@ -16,10 +16,11 @@ from typing import Any
 
 from googleapiclient.discovery import build
 
-from .auth import load_credentials
-from .db import open_db
+from common.auth import load_credentials
+from common.db import open_db
+from common.ratelimit import RateLimitGate, rate_limit_info, with_backoff
+
 from .parse import parse_eml
-from .ratelimit import RateLimitGate, rate_limit_info, with_backoff
 from .storage import write_eml
 
 logger = logging.getLogger(__name__)

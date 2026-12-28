@@ -6,9 +6,9 @@ from typing import Iterator
 
 from googleapiclient.discovery import build
 
-from .auth import load_credentials
-from .db import open_db
-from .ratelimit import with_backoff
+from common.auth import load_credentials
+from common.db import open_db
+from common.ratelimit import with_backoff
 
 logger = logging.getLogger(__name__)
 

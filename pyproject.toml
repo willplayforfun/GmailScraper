@@ -19,4 +19,11 @@ dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["gmail_scraper*"]
+include = ["gmail_scraper*", "common*"]
+exclude = ["gmail_scraper.tests*", "gmail_scraper.bundle*", "gmail_scraper.resources*", "common.tests*"]
+
+[tool.pytest.ini_options]
+testpaths = ["common/tests", "gmail_scraper/tests"]
+pythonpath = ["."]
+# lets each tool have its own tests/ with repeated file names
+addopts = "--import-mode=importlib"

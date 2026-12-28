@@ -1,11 +1,13 @@
 services:
   scraper:
-    build: .
+    build:
+      context: ..
+      dockerfile: gmail_scraper/Dockerfile
     volumes:
-      - ./config:/config
-      - ./data/raw:/data/raw
-      - ./data/db:/data/db
-      - ./logs:/logs
+      - ../data/config:/config
+      - ../data/raw:/data/raw
+      - ../data/db:/data/db
+      - ../logs:/logs
     environment:
       - CONFIG_DIR=/config
       - RAW_DIR=/data/raw

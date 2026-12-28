@@ -3,11 +3,11 @@
 # PyInstaller spec for GmailScraper GUI.
 #
 # Release build (default):
-#   pyinstaller gmail_scraper_gui.spec
+#   pyinstaller gmail_scraper/bundle/gmail_scraper_gui.spec
 #
 # Debug build (console window enabled, used by debug-build.yml):
-#   DEBUG_BUILD=1 pyinstaller gmail_scraper_gui.spec
-#   (on Windows: set DEBUG_BUILD=1 && pyinstaller gmail_scraper_gui.spec)
+#   DEBUG_BUILD=1 pyinstaller gmail_scraper/bundle/gmail_scraper_gui.spec
+#   (on Windows: set DEBUG_BUILD=1 && pyinstaller gmail_scraper/bundle/gmail_scraper_gui.spec)
 
 import os
 from PyInstaller.utils.hooks import collect_data_files
@@ -17,9 +17,13 @@ exe_name = "GmailScraper-debug" if is_debug else "GmailScraper"
 
 datas = collect_data_files("customtkinter")
 
+# Paths are anchored to this file (SPECPATH), so the build works from any directory
+repo_root = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
+icon_path = os.path.join(repo_root, "gmail_scraper", "gui", "assets", "icon.ico")
+
 a = Analysis(
-    ["gui_main.py"],
-    pathex=[],
+    [os.path.join(SPECPATH, "gui_main.py")],
+    pathex=[repo_root],
     binaries=[],
     datas=datas,
     hiddenimports=[
@@ -70,6 +74,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon="gui/assets/icon.ico" if os.path.exists("gui/assets/icon.ico") else None,
+    icon=icon_path if os.path.exists(icon_path) else None,
     onefile=True,
 )

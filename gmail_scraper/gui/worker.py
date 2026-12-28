@@ -14,6 +14,9 @@ import traceback
 from .log_handler import QueueHandler
 from .settings import Settings
 
+# Packages whose log messages show in the GUI
+_LOGGED_PACKAGES = ("gmail_scraper", "common")
+
 
 class Worker:
     def __init__(self, q: queue.Queue, settings: Settings, mode: str = "run") -> None:
@@ -34,19 +37,20 @@ class Worker:
         self._stop_event.clear()
 
         # Reset the module-level shutdown flag before starting
-        import gmail_scraper.fetch as _fetch
+        import gmail_scraper.cmd.fetch as _fetch
         _fetch._SHUTDOWN = False
 
-        pkg_logger = logging.getLogger("gmail_scraper")
-        pkg_logger.setLevel(logging.DEBUG)
-        pkg_logger.addHandler(self._handler)
+        for name in _LOGGED_PACKAGES:
+            pkg_logger = logging.getLogger(name)
+            pkg_logger.setLevel(logging.DEBUG)
+            pkg_logger.addHandler(self._handler)
         self._thread = threading.Thread(target=self._run, daemon=True, name="gmail-worker")
         self._thread.start()
 
     def stop(self) -> None:
         """Signal the worker to finish its current batch and exit."""
         self._stop_event.set()
-        import gmail_scraper.fetch as _fetch
+        import gmail_scraper.cmd.fetch as _fetch
         _fetch._SHUTDOWN = True
 
     def is_running(self) -> bool:
@@ -62,8 +66,8 @@ class Worker:
             s.raw_dir().mkdir(parents=True, exist_ok=True)
             s.log_dir().mkdir(parents=True, exist_ok=True)
 
-            from gmail_scraper.enumerate import run_enumerate
-            from gmail_scraper.fetch import run_fetch
+            from gmail_scraper.cmd.enumerate import run_enumerate
+            from gmail_scraper.cmd.fetch import run_fetch
 
             if self.mode in ("enumerate", "run"):
                 run_enumerate(
@@ -88,6 +92,7 @@ class Worker:
         except Exception:
             self.q.put({"type": "error", "exc": traceback.format_exc()})
         finally:
-            pkg_logger = logging.getLogger("gmail_scraper")
-            pkg_logger.removeHandler(self._handler)
-            pkg_logger.setLevel(logging.NOTSET)
+            for name in _LOGGED_PACKAGES:
+                pkg_logger = logging.getLogger(name)
+                pkg_logger.removeHandler(self._handler)
+                pkg_logger.setLevel(logging.NOTSET)

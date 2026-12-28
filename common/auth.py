@@ -1,12 +1,5 @@
-"""
-Auth helpers used inside the container.
-
-The initial token.json is produced by bootstrap_auth.py on the host (one-time).
-Inside the container, `auth` subcommand just validates the existing token and
-confirms it can reach the Gmail API.
-"""
+"""Google OAuth: sign in, save the token, and load it again."""
 import logging
-import os
 from pathlib import Path
 
 from google.auth.transport.requests import Request
@@ -17,13 +10,38 @@ logger = logging.getLogger(__name__)
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
 
-def load_credentials(config_dir: str) -> Credentials:
+def authorize(config_dir: str | Path, timeout_seconds: int | None = None) -> Credentials:
+    """Sign in through the browser using credentials.json and save token.json."""
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    config_dir = Path(config_dir)
+    flow = InstalledAppFlow.from_client_secrets_file(
+        str(config_dir / "credentials.json"), SCOPES
+    )
+    # run_local_server opens the browser and handles the redirect automatically.
+    creds = flow.run_local_server(port=0, timeout_seconds=timeout_seconds)
+    _save_credentials(creds, config_dir / "token.json")
+    return creds
+
+
+def has_usable_token(config_dir: str | Path) -> bool:
+    """True if token.json parses and can be refreshed. Does not hit the network."""
+    try:
+        creds = Credentials.from_authorized_user_file(
+            str(Path(config_dir) / "token.json"), SCOPES
+        )
+    except Exception:
+        return False
+    return bool(creds.refresh_token)
+
+
+def load_credentials(config_dir: str | Path) -> Credentials:
     """Load and (if needed) refresh credentials from token.json."""
     token_path = Path(config_dir) / "token.json"
     if not token_path.exists():
         raise FileNotFoundError(
             f"token.json not found at {token_path}. "
-            "Run bootstrap_auth.py on the host first to generate it."
+            "Run python -m gmail_scraper.cmd.bootstrap_auth on the host first to generate it."
         )
     creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
     if not creds.valid:
@@ -34,17 +52,17 @@ def load_credentials(config_dir: str) -> Credentials:
         else:
             raise RuntimeError(
                 "Credentials are invalid and cannot be refreshed. "
-                "Re-run bootstrap_auth.py on the host."
+                "Re-run python -m gmail_scraper.cmd.bootstrap_auth on the host."
             )
     return creds
 
 
 def _save_credentials(creds: Credentials, path: Path) -> None:
-    path.write_text(creds.to_json())
-    logger.info("Saved refreshed token", extra={"path": str(path)})
+    path.write_text(creds.to_json(), encoding="utf-8")
+    logger.info("Saved token", extra={"path": str(path)})
 
 
-def verify_auth(config_dir: str) -> None:
+def verify_auth(config_dir: str | Path) -> None:
     """Validate token and print the authenticated email address."""
     from googleapiclient.discovery import build
 

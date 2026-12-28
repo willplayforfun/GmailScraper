@@ -1,4 +1,4 @@
-"""Unit tests for gmail_scraper.fetch rate-limit handling."""
+"""Unit tests for gmail_scraper.cmd.fetch rate-limit handling."""
 import base64
 import json
 import threading
@@ -7,9 +7,9 @@ from unittest.mock import MagicMock
 import pytest
 from googleapiclient.errors import HttpError
 
-import gmail_scraper.fetch as fetch
-from gmail_scraper.db import open_db
-from gmail_scraper.ratelimit import RateLimitGate
+import gmail_scraper.cmd.fetch as fetch
+from common.db import open_db
+from common.ratelimit import RateLimitGate
 
 
 def _rate_limit_error() -> HttpError:
@@ -245,7 +245,7 @@ def test_run_fetch_logs_progress_after_rate_limit_pause(db, tmp_path, monkeypatc
         return len(chunk), 0, 0
 
     _patch_run(monkeypatch, limited_once)
-    with caplog.at_level("INFO", logger="gmail_scraper.fetch"):
+    with caplog.at_level("INFO", logger="gmail_scraper.cmd.fetch"):
         fetch.run_fetch(str(tmp_path), db, str(tmp_path / "raw"),
                         batch_size=1, max_concurrency=1, progress_every=10_000,
                         stop_event=threading.Event())

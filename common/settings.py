@@ -1,7 +1,12 @@
-"""Persistent settings stored next to the executable."""
+"""
+Settings and data locations shared by the tools.
+
+All tools read and write one settings.json. Each tool subclasses CommonSettings
+with its own fields; saving keeps the keys that belong to other tools.
+"""
 import json
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 
@@ -12,16 +17,13 @@ def exe_dir() -> Path:
     """
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
-    # Running from source: two levels up from gui/settings.py → repo root
-    return Path(__file__).parent.parent
+    # Running from source: this file is common/settings.py
+    return Path(__file__).parents[1]
 
 
 @dataclass
-class Settings:
+class CommonSettings:
     data_dir: str | None = None          # None → default (exe_dir/data)
-    batch_size: int = 7
-    max_concurrency: int = 3
-    include_spam_trash: bool = False
     email: str = ""                      # cached after first successful auth
 
     # ── derived paths ─────────────────────────────────────────────────────────
@@ -50,18 +52,18 @@ class Settings:
         return exe_dir() / "settings.json"
 
     @classmethod
-    def load(cls) -> "Settings":
-        path = cls.settings_path()
-        if path.exists():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                known = {f for f in cls.__dataclass_fields__}
-                return cls(**{k: v for k, v in data.items() if k in known})
-            except Exception:
-                pass
-        return cls()
+    def _read_file(cls) -> dict:
+        try:
+            data = json.loads(cls.settings_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @classmethod
+    def load(cls):
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in cls._read_file().items() if k in known})
 
     def save(self) -> None:
-        self.settings_path().write_text(
-            json.dumps(asdict(self), indent=2), encoding="utf-8"
-        )
+        merged = {**self._read_file(), **asdict(self)}
+        self.settings_path().write_text(json.dumps(merged, indent=2), encoding="utf-8")

@@ -1,8 +1,8 @@
 """Tests for re-queueing and summarizing failed downloads."""
 import pytest
 
-from gmail_scraper.db import open_db, requeue_errors
-from gmail_scraper.errors import group_by_reason, load_failed, summarize_error
+from common.db import open_db, open_readonly
+from gmail_scraper.cmd.errors import group_by_reason, load_failed, requeue_errors, summarize_error
 
 RATE_LIMIT = (
     '<HttpError 403 when requesting https://gmail.googleapis.com/gmail/v1/users/me/'
@@ -81,7 +81,6 @@ def test_requeue_errors_resets_only_error_rows(conn):
 
 @pytest.mark.parametrize("folder", ["Mail #2", "what?", "100% done", "plain"])
 def test_open_readonly_handles_special_characters(tmp_path, folder):
-    from gmail_scraper.errors import open_readonly
     d = tmp_path / folder
     d.mkdir()
     rw = open_db(str(d / "gmail.sqlite"))

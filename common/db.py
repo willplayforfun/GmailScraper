@@ -1,7 +1,6 @@
 """SQLite schema, connection helpers, and migration runner."""
 import logging
 import sqlite3
-import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -116,18 +115,14 @@ def open_db(db_path: str) -> sqlite3.Connection:
     return conn
 
 
-def requeue_errors(conn: sqlite3.Connection) -> int:
+def open_readonly(db_path: str) -> sqlite3.Connection:
     """
-    Put every message that failed permanently ('error') back in the fetch queue
-    with a fresh set of attempts. Returns how many were re-queued.
+    Open the database read-only. as_uri() percent-encodes characters such as
+    #, ? and % that would otherwise break a file: URI, and handles Windows
+    drive paths.
     """
-    cur = conn.execute(
-        "UPDATE fetch_queue SET status='pending', attempts=0, error=NULL, updated_at=? "
-        "WHERE status='error'",
-        (int(time.time()),),
-    )
-    conn.commit()
-    return cur.rowcount
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:

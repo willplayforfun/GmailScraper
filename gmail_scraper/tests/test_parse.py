@@ -1,10 +1,10 @@
-"""Unit tests for gmail_scraper.parse."""
+"""Unit tests for gmail_scraper.cmd.parse."""
 import json
 from pathlib import Path
 
 import pytest
 
-from gmail_scraper.parse import parse_eml
+from gmail_scraper.cmd.parse import parse_eml
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

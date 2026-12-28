@@ -6,7 +6,8 @@ from typing import Callable
 
 import customtkinter as ctk
 
-from gmail_scraper.errors import group_by_reason, load_failed, open_readonly
+from common.db import open_readonly
+from gmail_scraper.cmd.errors import group_by_reason, load_failed
 
 
 class ErrorsDialog(ctk.CTkToplevel):

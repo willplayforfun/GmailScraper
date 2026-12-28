@@ -17,9 +17,10 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from common.auth import authorize
+
 from .settings import Settings
 
-SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 CREDS_HOWTO_URL = "https://developers.google.com/gmail/api/quickstart/python#authorize_credentials_for_a_desktop_application"
 
 
@@ -207,12 +208,7 @@ class SetupScreen(ctk.CTkFrame):
 
         def _do_auth() -> None:
             try:
-                from google_auth_oauthlib.flow import InstalledAppFlow
-                flow = InstalledAppFlow.from_client_secrets_file(
-                    str(config_dir / "credentials.json"), SCOPES
-                )
-                creds = flow.run_local_server(port=0, timeout_seconds=180)
-                (config_dir / "token.json").write_text(creds.to_json(), encoding="utf-8")
+                creds = authorize(config_dir, timeout_seconds=180)
 
                 # Fetch email for the header
                 from googleapiclient.discovery import build

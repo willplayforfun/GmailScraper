@@ -2,7 +2,7 @@
 
 Bulk-export a Gmail account to a local SQLite database and sharded `.eml` files.
 
-![Gmail Scraper screenshot](resources/screenshot.png)
+![Gmail Scraper screenshot](gmail_scraper/resources/screenshot.png)
 
 ## Running from Source
 
@@ -21,7 +21,7 @@ pip install -e ".[gui]"
 Run:
 
 ```bash
-python gui_main.py
+python -m gmail_scraper.gui
 ```
 
 On first launch the app walks you through selecting the Google app credentials JSON and completing OAuth. After that it opens directly to the sync screen.
@@ -37,21 +37,21 @@ pip install -e .
 Authenticate once (opens a browser):
 
 ```bash
-python bootstrap_auth.py
+python -m gmail_scraper.cmd.bootstrap_auth
 ```
 
 Then run the sync:
 
 ```bash
-python -m gmail_scraper run
+python -m gmail_scraper.cmd run
 ```
 
 Or step by step:
 
 ```bash
-python -m gmail_scraper enumerate   # Phase 1: index all message IDs
-python -m gmail_scraper fetch       # Phase 2: download and store messages
-python -m gmail_scraper status      # Check progress at any time
+python -m gmail_scraper.cmd enumerate   # Phase 1: index all message IDs
+python -m gmail_scraper.cmd fetch       # Phase 2: download and store messages
+python -m gmail_scraper.cmd status      # Check progress at any time
 ```
 
 The sync is resumable — if it's interrupted, re-run `fetch` and it picks up where it left off.
@@ -84,5 +84,5 @@ Google may ask you to configure an OAuth consent screen before letting you creat
 
 ```bash
 pip install -e ".[dev,gui]"
-pytest tests/
+pytest
 ```

@@ -32,7 +32,7 @@ jobs:
             google-auth-httplib2
 
       - name: Build exe
-        run: pyinstaller gmail_scraper_gui.spec
+        run: pyinstaller gmail_scraper/bundle/gmail_scraper_gui.spec
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

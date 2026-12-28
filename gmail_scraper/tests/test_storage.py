@@ -1,10 +1,10 @@
-"""Unit tests for gmail_scraper.storage."""
+"""Unit tests for gmail_scraper.cmd.storage."""
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from gmail_scraper.storage import eml_path, eml_rel_path, write_eml
+from gmail_scraper.cmd.storage import eml_path, eml_rel_path, write_eml
 
 
 def test_eml_rel_path_sharding():
@@ -35,7 +35,7 @@ def test_write_eml_is_atomic(monkeypatch):
         replaced_pairs.append((str(src), str(dst)))
         return original_replace(src, dst)
 
-    monkeypatch.setattr("gmail_scraper.storage.os.replace", track_replace)
+    monkeypatch.setattr("gmail_scraper.cmd.storage.os.replace", track_replace)
 
     with tempfile.TemporaryDirectory() as tmp:
         write_eml(tmp, "XxYyZz1234", b"data")

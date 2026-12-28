@@ -1,4 +1,4 @@
-"""CLI entry point: python -m gmail_scraper <subcommand>"""
+"""CLI entry point: python -m gmail_scraper.cmd <subcommand>"""
 import argparse
 import os
 import sys
@@ -22,7 +22,7 @@ def _int_env(key: str, default: int) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="gmail_scraper",
+        prog="gmail_scraper.cmd",
         description="Gmail → SQLite bulk exporter",
     )
     parser.add_argument(
@@ -105,7 +105,7 @@ def main() -> None:
     log = setup_logging(args.log_dir)
 
     if args.command == "auth":
-        from .auth import verify_auth
+        from common.auth import verify_auth
         verify_auth(args.config_dir)
 
     elif args.command == "enumerate":

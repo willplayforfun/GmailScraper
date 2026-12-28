@@ -6,8 +6,11 @@ import traceback
 
 import customtkinter as ctk
 
-from .dpi import MAX_SCALE, MIN_SCALE, apply_scaling_before_root, apply_tk_scaling
-from .settings import Settings, exe_dir
+from common.auth import has_usable_token
+from common.dpi import MAX_SCALE, MIN_SCALE, apply_scaling_before_root, apply_tk_scaling
+from common.settings import exe_dir
+
+from .settings import Settings
 
 
 def _check_auth_state(settings: Settings) -> str:
@@ -15,26 +18,11 @@ def _check_auth_state(settings: Settings) -> str:
     Return one of: 'needs_credentials' | 'needs_auth' | 'ready'
     Does NOT hit the network — file-existence + credential parse only.
     """
-    creds_path = settings.config_dir() / "credentials.json"
-    token_path = settings.config_dir() / "token.json"
-
-    if not creds_path.exists():
+    config_dir = settings.config_dir()
+    if not (config_dir / "credentials.json").exists():
         return "needs_credentials"
-    if not token_path.exists():
+    if not has_usable_token(config_dir):
         return "needs_auth"
-
-    # Try loading the token to catch obviously invalid JSON
-    try:
-        from google.oauth2.credentials import Credentials
-        creds = Credentials.from_authorized_user_file(
-            str(token_path),
-            ["https://www.googleapis.com/auth/gmail.readonly"],
-        )
-        if not creds.refresh_token:
-            return "needs_auth"
-    except Exception:
-        return "needs_auth"
-
     return "ready"
 
 

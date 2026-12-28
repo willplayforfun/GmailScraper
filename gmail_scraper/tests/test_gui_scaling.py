@@ -6,7 +6,8 @@ import pytest
 
 pytest.importorskip("customtkinter")
 
-from gui import app, dpi  # noqa: E402
+from common import dpi  # noqa: E402
+from gmail_scraper.gui import app  # noqa: E402
 
 
 class _FakeRoot:

@@ -490,7 +490,8 @@ class SyncScreen(ctk.CTkFrame):
             parent=confirm_parent or self,
         ):
             return False
-        from gmail_scraper.db import open_db, requeue_errors
+        from common.db import open_db
+        from gmail_scraper.cmd.errors import requeue_errors
         try:
             conn = open_db(str(self.settings.db_path()))
             try:

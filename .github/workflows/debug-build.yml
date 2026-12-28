@@ -32,7 +32,7 @@ jobs:
       - name: Build debug exe
         env:
           DEBUG_BUILD: "1"
-        run: pyinstaller gmail_scraper_gui.spec
+        run: pyinstaller gmail_scraper/bundle/gmail_scraper_gui.spec
 
       - name: Upload debug artifact
         uses: actions/upload-artifact@v4

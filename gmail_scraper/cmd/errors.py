@@ -1,8 +1,8 @@
-"""Read failed downloads from the fetch queue and summarize why they failed."""
+"""Failed downloads in the fetch queue: list them, summarize why, and re-queue them."""
 import re
 import sqlite3
+import time
 from dataclasses import dataclass
-from pathlib import Path
 
 # str(HttpError) looks like:
 #   <HttpError 403 when requesting https://... returned "Quota exceeded ...". Details: "[{... 'reason': 'rateLimitExceeded'}]">
@@ -42,16 +42,6 @@ def summarize_error(error: str | None) -> str:
     return summary
 
 
-def open_readonly(db_path: str) -> sqlite3.Connection:
-    """
-    Open the database read-only. as_uri() percent-encodes characters such as
-    #, ? and % that would otherwise break a file: URI, and handles Windows
-    drive paths.
-    """
-    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
-
-
 def load_failed(conn: sqlite3.Connection) -> list[FailedMessage]:
     """Every message that has given up ('error'), most recently tried first."""
     rows = conn.execute(
@@ -73,3 +63,17 @@ def group_by_reason(failed: list[FailedMessage]) -> list[tuple[str, int]]:
     for f in failed:
         counts[f.reason] = counts.get(f.reason, 0) + 1
     return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def requeue_errors(conn: sqlite3.Connection) -> int:
+    """
+    Put every message that failed permanently ('error') back in the fetch queue
+    with a fresh set of attempts. Returns how many were re-queued.
+    """
+    cur = conn.execute(
+        "UPDATE fetch_queue SET status='pending', attempts=0, error=NULL, updated_at=? "
+        "WHERE status='error'",
+        (int(time.time()),),
+    )
+    conn.commit()
+    return cur.rowcount
