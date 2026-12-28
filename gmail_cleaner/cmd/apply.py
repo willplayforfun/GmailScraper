@@ -33,6 +33,11 @@ _REFUSED = (400, 404)      # Gmail rejects the request: narrow it down to the me
 _ONE_BY_ONE = 500          # up to this many messages, one each (modify, 5 units)
 _STEPS = 100               # beyond it, batches of about 1% (batchModify, 50 units)
 _PARALLEL = 5              # requests in flight at once, so each needn't wait out the last
+_LABEL_GONE = {            # by what was being sent
+    "sent": "A label this apply adds was deleted in Gmail. To recreate it and finish, "
+            "start a new apply",
+    "undoing": "A label was deleted in Gmail during the undo. Undo again to finish",
+}
 
 
 @dataclass(frozen=True)
@@ -262,8 +267,16 @@ def undo(service, store: CleanerStore, apply_id: int, call: Caller) -> Outcome:
         _same_account(service, call, summary.account)
         journal.start_undo(apply_id)
         items = journal.items(apply_id, *UNDOABLE)
-        reverse = [replace(i, add=i.remove, remove=i.add) for i in items]
         outcome = Outcome(apply_id)
+        # a deleted label is already off every message: leave it out, restore the rest
+        gone = _deleted(service, call, (label for i in items for label in i.add))
+        state.forget_labels(store.state_path, gone)
+        reverse = [replace(i, add=i.remove, remove=tuple(a for a in i.add if a not in gone))
+                   for i in items]
+        nothing_left = [i.message_id for i in reverse if not (i.add or i.remove)]
+        journal.mark(apply_id, nothing_left, "undone")
+        outcome.done = len(nothing_left)
+        reverse = [i for i in reverse if i.add or i.remove]
         _modify(service, journal, store, reverse, call, outcome,
                 sending="undoing", sent_ok="undone", refused="done", prefix="undo: ")
         outcome.remaining = len(journal.items(apply_id, *UNDOABLE)) - outcome.failed
@@ -281,6 +294,14 @@ def _same_account(service, call: Caller, account: str) -> None:
     signed_in = account_of(service, call)
     if signed_in.casefold() != account.casefold():
         raise ApplyError(f"Signed in as {signed_in}, but this was planned for {account}.")
+
+
+def _deleted(service, call: Caller, label_ids) -> set[str]:
+    """Which of these labels are no longer in Gmail."""
+    wanted = set(label_ids) - set(state.SYSTEM_LABELS)
+    if not wanted:
+        return set()
+    return wanted - {l["id"] for l in list_labels(service, call)}
 
 
 def _ensure_labels(service, call: Caller, names: list[str]) -> dict[str, str]:
@@ -330,6 +351,22 @@ def _send(service, journal: Journal, store: CleanerStore, apply_id: int,
     return outcome
 
 
+def _drop(journal: Journal, store: CleanerStore, apply_id: int, gone: set[str],
+          refused: list[Item], sending: str) -> None:
+    """Settle the journal after Gmail refused a change because a label was deleted."""
+    state.forget_labels(store.state_path, gone)
+    if sending == "undoing":          # still to be undone; the next undo leaves the label out
+        journal.mark(apply_id, [i.message_id for i in refused], "done")
+        return
+    # Don't send these again. One sent before may have been applied, so it stays undoable.
+    unsent = [i.message_id for i in journal.items(apply_id, "planned", "failed")
+              if gone & set(i.add)]
+    journal.mark(apply_id, unsent + [i.message_id for i in refused if i.state != "sent"],
+                 "skipped", "label deleted")
+    journal.mark(apply_id, [i.message_id for i in refused if i.state == "sent"], "held",
+                 "label deleted")
+
+
 def _batch_size(total: int) -> int:
     return 1 if total <= _ONE_BY_ONE else min(BATCH_SIZE, total // _STEPS)
 
@@ -351,7 +388,7 @@ def _modify(service, journal: Journal, store: CleanerStore, items: list[Item], c
     work = deque((key, ids[n:n + size]) for key, ids in groups.items()
                  for n in range(0, len(ids), size))
     total, finished = len(items), 0
-    before = {item.message_id: item.previous for item in items}
+    by_id = {item.message_id: item for item in items}
     what = "Undoing" if sending == "undoing" else "Applying"
     running: dict = {}                    # future → (change, ids)
     ended: Exception | None = None        # why no more requests are being started
@@ -388,6 +425,11 @@ def _modify(service, journal: Journal, store: CleanerStore, items: list[Item], c
                         if exc.resp.status not in _REFUSED:
                             # outcome unknown (server error) or nothing will work (permission)
                             ended = ApplyError(f"Gmail returned an error: {exc}")
+                        elif gone := _deleted(service, call, add + remove):
+                            # every message with this label would be refused
+                            _drop(journal, store, outcome.apply_id, gone,
+                                  [by_id[m] for m in ids], sending)
+                            ended = ApplyError(_LABEL_GONE[sending])
                         elif len(ids) > 1:
                             middle = len(ids) // 2
                             work.extendleft([((add, remove), ids[middle:]),
@@ -401,7 +443,7 @@ def _modify(service, journal: Journal, store: CleanerStore, items: list[Item], c
                     else:                         # recorded even if another has failed
                         # the record first: until the journal says otherwise, resume or
                         # undo will send these again and record them then
-                        state.record(store.state_path, {m: before[m] for m in ids}, list(add),
+                        state.record(store.state_path, {m: by_id[m].previous for m in ids}, list(add),
                                      list(remove))
                         journal.mark(outcome.apply_id, ids, sent_ok)
                         outcome.done += len(ids)

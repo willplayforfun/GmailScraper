@@ -20,6 +20,7 @@ from gmail_cleaner.cmd import apply, gmail, mail
 from gmail_cleaner.cmd.journal import Journal
 from gmail_cleaner.cmd.plan import build_plan
 from gmail_cleaner.cmd.store import CleanerStore
+from gmail_cleaner.gui import flows
 from gmail_cleaner.gui.session import load_snapshot
 
 ME = "me@example.com"
@@ -637,3 +638,45 @@ def test_being_offline_does_not_start_a_sign_in(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "authorize", lambda *a, **k: pytest.fail("opened the browser"))
     with pytest.raises(gmail.ApplyError, match="reach Google"):
         gmail.connect(tmp_path)
+
+
+def _many(tmp_path, count=2000):
+    start = {f"m{i:04d}": (f"m{i:04d}", {"INBOX"}) for i in range(count)}
+    db, store = make_data(tmp_path, start, dict.fromkeys(start, "news@x.com"))
+    service = FakeGmail(start, labels=("shopping", "News"))
+    return start, db, store, service
+
+
+def test_a_deleted_label_stops_the_apply_and_a_new_one_finishes(tmp_path):
+    _, db, store, service = _many(tmp_path)
+    proposal = apply.prepare(service, db, store, apply.Scope(), Caller())
+    del service.label_names["News"]
+    outcome = apply.run(service, proposal, store, Caller())
+    assert "deleted in Gmail" in outcome.stopped
+    assert (outcome.done, outcome.failed, outcome.remaining, outcome.skipped) == (0, 0, 0, 2000)
+    assert len(service.writes()) == 1
+    again = apply.prepare(service, db, store, apply.Scope(), Caller())
+    assert again.new_labels == ["News"] and len(again.changes) == 2000
+    assert apply.run(service, again, store, Caller()).done == 2000
+
+
+def test_a_created_label_deleted_later_is_offered_again_and_undo_still_works(box):
+    before = box.service.snapshot()
+    run(box)
+    news = next(i for i, n in box.service.label_names.items() if n == "News")
+    del box.service.label_names[news]
+    box.service.mail["d"][1].discard(news)          # Gmail takes it off the messages
+    outcome = apply.undo(box.service, box.store, 1, Caller())
+    assert (outcome.done, outcome.failed, outcome.remaining) == (4, 0, 0)
+    assert box.service.snapshot() == before
+    assert "label:News" in planned(box)["d"].actions
+
+
+def test_undo_message_warns_about_later_applies(box):
+    run(box, apply.Scope(rules=("file",)))
+    (box.store.rules_dir / "default.json").write_text(json.dumps(
+        {"rules": [{"name": "bin", "match": {"from": "news@x.com"}, "actions": ["trash"]}]}))
+    run(box)
+    later, first = box.journal.summaries()
+    assert "Undo these first" in flows._undo_message(box.store, first)
+    assert "Warning" not in flows._undo_message(box.store, later)

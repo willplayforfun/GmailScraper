@@ -7,7 +7,8 @@ import customtkinter as ctk
 from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import apply, gmail
-from gmail_cleaner.cmd.journal import UNDOABLE, Summary
+from gmail_cleaner.cmd.journal import UNDOABLE, Journal, Summary
+from gmail_cleaner.cmd.store import CleanerStore
 
 if TYPE_CHECKING:
     from .app import App
@@ -51,11 +52,21 @@ def start_apply(app: "App", scope: apply.Scope) -> None:
 
 def undo_apply(app: "App", summary: Summary) -> None:
     store = app.store
-    if app.job is None and confirm(
-            app, "Undo Changes?", f"Messages to restore: {summary.count(*UNDOABLE):,}"):
+    if app.job is None and confirm(app, "Undo Changes?", _undo_message(store, summary)):
         app.apply_view.panel.run(
             "Undoing", lambda service, call: apply.undo(service, store, summary.id, call),
             lambda outcome: _report(app, outcome, undo=True))
+
+
+def _undo_message(store: CleanerStore, summary: Summary) -> str:
+    lines = [f"Messages to restore: {summary.count(*UNDOABLE):,}"]
+    journal = Journal(store.journal_path)
+    if later := journal.later_overlapping(summary.id):
+        lines += ["", "Warning: later applies changed some of the same messages.",
+                  "Undo these first:"]
+        for other in map(journal.summary, later):   # History lists them by date, not number
+            lines.append(f"{formats.date_time(other.created)} ({other.description})")
+    return "\n".join(lines)
 
 
 def resume_apply(app: "App", summary: Summary) -> None:
@@ -92,7 +103,7 @@ def confirm(app: "App", title: str, message: str) -> bool:
     window.transient(app)
     answer = []
     ctk.CTkLabel(window, text=message, justify="left", anchor="w", font=ctk.CTkFont(size=15),
-                 width=280).pack(fill="x", padx=24, pady=(20, 16))
+                 width=280, wraplength=420).pack(fill="x", padx=24, pady=(20, 16))
     bar = ctk.CTkFrame(window, fg_color="transparent")
     bar.pack(padx=24, pady=(0, 18))   # not filled, so the pair sits in the middle
 

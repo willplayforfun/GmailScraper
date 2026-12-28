@@ -85,6 +85,20 @@ def record_labels(state_path: Path, labels: dict[str, str]) -> None:
         conn.close()
 
 
+def forget_labels(state_path: Path, label_ids: set[str]) -> None:
+    """Drop labels deleted in Gmail, so that plans offer to add them again."""
+    if not state_path.exists():
+        return
+    conn = _open(state_path)
+    try:
+        with conn:
+            for table, column in (("labels", "id"), ("message_labels", "label_id")):
+                conn.executemany(f"DELETE FROM {table} WHERE {column} = ?",
+                                 [(i,) for i in label_ids])
+    finally:
+        conn.close()
+
+
 def record(state_path: Path, previous: dict[str, tuple[str, ...]], add: list[str],
            remove: list[str]) -> None:
     """

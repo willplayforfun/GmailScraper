@@ -9,7 +9,7 @@ where it has got to:
     sent      sent, or about to be: Gmail may or may not have done it
     done      Gmail confirmed it
     failed    Gmail refused it
-    held      was "sent" when excluded: can be undone, but is not sent again
+    held      may have been applied; not to be sent again, but can be undone
     skipped   not needed, or protected, when it came to be sent
     undoing   reversal sent, outcome unknown
     undone    reversed
@@ -65,7 +65,7 @@ class Summary:
         parts = [f"{self.counts[s]:,} {name}" for s, name in (
             ("done", "done"), ("undone", "undone"), ("planned", "not sent"),
             ("sent", "unconfirmed"),
-            ("held", "unconfirmed and excluded"), ("undoing", "undo unconfirmed"),
+            ("held", "unconfirmed, set aside"), ("undoing", "undo unconfirmed"),
             ("failed", "failed"), ("skipped", "skipped")) if self.counts.get(s)]
         return ", ".join(parts) or "nothing"
 
