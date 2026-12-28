@@ -1,4 +1,4 @@
-"""Main window of the cleaner. Nothing here can change Gmail yet."""
+"""Main window of the cleaner. Gmail is only touched from the Apply tab."""
 import argparse
 import queue
 import sys
@@ -15,6 +15,8 @@ from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.settings import CleanerSettings
 from gmail_cleaner.cmd.store import CleanerStore
 
+from .apply_view import ApplyView
+from .history_view import HistoryView
 from .plan_view import PlanView
 from .senders_view import SendersView
 from .session import Snapshot, load_snapshot
@@ -46,16 +48,19 @@ class App(ctk.CTk):
         self.snapshot: Snapshot | None = None
         self._results: queue.Queue = queue.Queue()
         self._generation = 0
+        self.loading = False   # the plan on screen is about to be replaced
+        self.job = None        # the apply or undo in progress
+        self.protocol("WM_DELETE_WINDOW", self._close)
 
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", padx=12, pady=(10, 0))
-        settings_button = ctk.CTkButton(
+        settings_button = self.settings_button = ctk.CTkButton(
             header, text="⚙", width=36, height=28, fg_color="transparent",
             text_color=theme.TEXT, hover_color=theme.HOVER,
             command=lambda: CleanerSettingsDialog(self))
         settings_button.pack(side="right", anchor="n", padx=3)
         Tooltip(settings_button, "Settings Menu")
-        reload_button = ctk.CTkButton(
+        reload_button = self.reload_button = ctk.CTkButton(
             header, text="↻", width=36, height=28, fg_color="transparent",
             text_color=theme.TEXT, hover_color=theme.HOVER,
             font=ctk.CTkFont(size=18), command=self.reload)
@@ -69,8 +74,12 @@ class App(ctk.CTk):
         tabs.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self.senders = SendersView(tabs.add("Senders"), self)
         self.plan_view = PlanView(tabs.add("Rules"), self)
+        self.apply_view = ApplyView(tabs.add("Apply"), self)
+        self.history_view = HistoryView(tabs.add("History"), self)
         self.senders.pack(fill="both", expand=True)
         self.plan_view.pack(fill="both", expand=True)
+        self.apply_view.pack(fill="both", expand=True)
+        self.history_view.pack(fill="both", expand=True)
         self.plan_view.messages.tree.bind("<Control-a>", lambda _e: self.plan_view.select_all())
 
         self.bind("<Delete>", self._delete_pressed)   # dialogs don't pass their keys here
@@ -96,8 +105,27 @@ class App(ctk.CTk):
     def open_mail(self):
         return mail.open_mail(self.db_path(), self.store.index_path, refresh=False)
 
-    def reload(self) -> None:
+    def _close(self) -> None:
+        if self.job is None:
+            self.destroy()
+        else:
+            self.job.cancel()   # close again once it has stopped
+
+    def set_job(self, job) -> None:
+        """
+        While an apply or undo runs, stay on the Apply tab with the header buttons
+        off, so rules can't be edited and nothing else can be started.
+        """
+        self.job = job
+        state = "normal" if job is None else "disabled"
+        self.tabs.configure(state=state)
+        self.settings_button.configure(state=state)
+        self.reload_button.configure(state=state)
+        self.apply_view.set_locked(job is not None)
+
+    def reload(self, at: float | None = None) -> None:
         """Re-read rules and mail in the background."""
+        self.loading = True
         self._generation += 1
         generation, db_path, store = self._generation, self.db_path(), self.store
         self._say("Working out the plan…")
@@ -105,10 +133,11 @@ class App(ctk.CTk):
             self.summary.show_loading()
             self.senders.set_loading(True)
             self.plan_view.set_loading(True)
+            self.apply_view.set_loading(True)
 
         def work() -> None:
             try:
-                result = load_snapshot(db_path, store)
+                result = load_snapshot(db_path, store, at)
             except Exception as exc:  # anything else must still reach the screen
                 result = exc
             self._results.put((generation, result))
@@ -127,8 +156,10 @@ class App(ctk.CTk):
             self.after(100, self._poll)
 
     def _show(self, result) -> None:
+        self.loading = False
         self.senders.set_loading(False)
         self.plan_view.set_loading(False)
+        self.apply_view.set_loading(False)
         if isinstance(result, Exception):
             self.snapshot = None
             self.summary.show_message("No mail loaded")
@@ -142,6 +173,8 @@ class App(ctk.CTk):
             self._say(result.error, error=bool(result.error))
         self.senders.refresh()
         self.plan_view.refresh()
+        self.apply_view.refresh()
+        self.history_view.refresh()
 
     def _say(self, text: str, error: bool = False) -> None:
         colour = theme.ERROR if error else ("gray40", "gray65")
@@ -156,6 +189,9 @@ class App(ctk.CTk):
         self.snapshot = None
         self.senders.refresh()      # empty both screens: their rows are from the old folder
         self.plan_view.refresh()
+        self.apply_view.panel.clear_result()
+        self.apply_view.refresh()
+        self.history_view.refresh()
         self.reload()
 
 

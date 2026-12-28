@@ -26,6 +26,9 @@ class CleanerStore:
         self.rules_dir = Path(rules_dir) if rules_dir else default_rules_dir(data_root)
         self.exclusions_path = self.root / "exclusions.json"
         self.index_path = self.root / "mail_index.sqlite"
+        self.state_path = self.root / "label_state.sqlite"   # labels last read from Gmail
+        self.journal_path = self.root / "journal.sqlite"
+        self.lock_path = self.root / "apply.lock"
 
     def load_rules(self):
         # A chosen folder that has gone missing must not read as "no rules"

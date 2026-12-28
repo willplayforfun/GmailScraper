@@ -75,8 +75,48 @@ def _build_index(db_path: Path, index_path: Path, stamp: str) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
-def open_mail(db_path: Path, index_path: Path, refresh: bool = True) -> sqlite3.Connection:
+def _overlay(conn: sqlite3.Connection, state_path: Path | None) -> None:
     """
+    Make queries see the cleaner's own changes on top of the scraped labels.
+    Temporary tables shadow the scraper's (and the index's) under the same names,
+    for this connection only.
+    """
+    if state_path is None or not Path(state_path).exists():
+        return
+    conn.execute("ATTACH ? AS live", (_uri(state_path),))
+    conn.executescript("""
+        CREATE TEMP TABLE labels AS
+            SELECT id, name, type FROM live.labels
+            UNION ALL
+            SELECT id, name, type FROM scraper.labels
+            WHERE id NOT IN (SELECT id FROM live.labels);
+
+        CREATE TEMP TABLE message_labels (message_id TEXT, label_id TEXT,
+                                          PRIMARY KEY (message_id, label_id));
+        INSERT OR IGNORE INTO temp.message_labels
+            SELECT message_id, label_id FROM scraper.message_labels
+            WHERE message_id NOT IN (SELECT id FROM live.touched);
+        INSERT OR IGNORE INTO temp.message_labels
+            SELECT message_id, label_id FROM live.message_labels;
+        CREATE INDEX temp.message_labels_label ON message_labels(label_id);
+
+        CREATE TEMP TABLE mail AS SELECT * FROM main.mail;
+        CREATE UNIQUE INDEX temp.live_mail_id ON mail(id);
+        CREATE INDEX temp.live_mail_sender ON mail(from_addr, internal_date);
+        UPDATE temp.mail SET
+            is_unread = EXISTS (SELECT 1 FROM temp.message_labels l
+                                WHERE l.message_id = mail.id AND l.label_id = 'UNREAD'),
+            is_inbox = EXISTS (SELECT 1 FROM temp.message_labels l
+                               WHERE l.message_id = mail.id AND l.label_id = 'INBOX')
+        WHERE id IN (SELECT id FROM live.touched);
+    """)
+    conn.commit()
+
+
+def open_mail(db_path: Path, index_path: Path, refresh: bool = True,
+              state_path: Path | None = None) -> sqlite3.Connection:
+    """
+    state_path: the cleaner's record of its own changes, to plan with them.
     refresh=False opens the existing index, even if the scraper has written since,
     and never builds one: that is too slow for the UI thread.
     """
@@ -90,6 +130,15 @@ def open_mail(db_path: Path, index_path: Path, refresh: bool = True) -> sqlite3.
     conn.execute("ATTACH ? AS scraper", (_uri(db_path),))
     conn.row_factory = sqlite3.Row
     conn.create_function("casefold", 1, _casefold, deterministic=True)
+    try:
+        _overlay(conn, state_path)
+    except sqlite3.DatabaseError as exc:
+        conn.close()
+        raise OSError(f"Couldn't read the record of applied changes ({exc}). "
+                      f"Delete {state_path} and try again.") from exc
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -139,7 +188,8 @@ def match_sql(match: dict, now: float) -> tuple[str, list]:
             clauses.append("m.size_estimate > ?")
             params.append(value * 1024)
         else:
-            column = {"unread": "m.is_unread", "in_inbox": "m.is_inbox"}[key]
+            column = {"unread": "m.is_unread", "in_inbox": "m.is_inbox",
+                      "starred": "m.is_starred"}[key]
             clauses.append(f"{column} = ?")
             params.append(int(value))
     return " AND ".join(f"({c})" for c in clauses), params
@@ -187,8 +237,6 @@ def load_states(conn) -> dict[str, MessageState]:
             if mid in states and states[mid].protected is None:
                 states[mid].protected = reason
 
-    protect("starred", "SELECT id FROM mail WHERE is_starred = 1 "
-                       "UNION SELECT message_id FROM message_labels WHERE label_id = 'STARRED'")
     for label, reason in (("SENT", "sent by you"), ("DRAFT", "draft"), ("CHAT", "chat")):
         protect(reason, f"SELECT message_id FROM message_labels WHERE label_id = '{label}'")
     protect("in a thread you wrote in",

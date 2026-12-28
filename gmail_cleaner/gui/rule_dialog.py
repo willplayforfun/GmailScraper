@@ -218,7 +218,8 @@ class RuleDialog(ctk.CTkToplevel):
 
 
 def new_rule_dialog(app: "App", addresses: list[str], kind: str = "trash", **action) -> RuleDialog:
-    return RuleDialog(app, sender_form(addresses, kind, **action))
+    return RuleDialog(app, sender_form(addresses, kind, app.settings.add_starred_filter,
+                                       **action))
 
 
 def edit_rule_dialog(app: "App", name: str) -> RuleDialog:

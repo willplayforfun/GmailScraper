@@ -23,6 +23,14 @@ class CleanerSettingsDialog(SettingsDialog):
         self.directory_row("Rules directory", self._rules_var,
                            default=self._default_rules_dir,
                            hint="Leave blank to use cleaner/rules/ in the data directory.")
+        self.separator(pady=4)
+        self._starred_var = self.track(ctk.BooleanVar(value=self.settings.add_starred_filter))
+        ctk.CTkCheckBox(self, text="Always add Starred filter to new rules",
+                        variable=self._starred_var, checkbox_width=18,
+                        checkbox_height=18).pack(anchor="w", padx=20, pady=(6, 0))
+        ctk.CTkLabel(self, text='Adds "Starred is No", which you can remove from any rule.',
+                     font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
+                     anchor="w").pack(fill="x", padx=20)
 
     def _default_rules_dir(self) -> Path:
         """Follows the data directory as typed, not only as saved."""
@@ -43,6 +51,7 @@ class CleanerSettingsDialog(SettingsDialog):
         rules_dir = self._rules_var.get().strip() or None
         self._rules_changed = rules_dir != self.settings.rules_dir
         self.settings.rules_dir = rules_dir
+        self.settings.add_starred_filter = self._starred_var.get()
 
     def saved(self, data_dir_changed: bool) -> None:
         if data_dir_changed or self._rules_changed:

@@ -44,7 +44,7 @@ without regard to case.
 | `label` | label name or list | your Gmail labels (name is case-sensitive) |
 | `older_than_days`, `newer_than_days` | whole number | age of the message |
 | `larger_than_kb` | whole number | message size |
-| `unread`, `in_inbox` | `true` / `false` | state when last scraped |
+| `unread`, `in_inbox`, `starred` | `true` / `false` | state when scraped, plus the cleaner's own changes |
 
 ## Actions
 
@@ -62,10 +62,29 @@ without regard to case.
 
 ## Always left alone
 
-Starred, sent, drafts, chats, any thread you wrote in, and messages you excluded in
+Sent, drafts, chats, any thread you wrote in, and messages you excluded in
 the app. Mail already in Trash or Spam is ignored.
+
+**Starred mail is not protected by itself.** Add `"starred": false` to a rule to leave it
+alone. With **Always add Starred filter to new rules** ticked in settings (the default),
+rules made in the app start with that filter.
 
 `body_contains` reads message bodies, so it is much slower than the other conditions
 (around 20 seconds on a 130,000-message mailbox).
 
 Unknown keys and bad values are errors, and one bad file stops the whole plan.
+
+## Apply and undo
+
+`preview` changes nothing. `apply` (or the app's Apply tab) shows the plan and asks before
+changing anything. What each action does:
+
+| Action | In Gmail | Undo |
+|---|---|---|
+| `trash` | adds Trash, removes Inbox | removes Trash; back to the inbox only if it was there |
+| `archive` | removes Inbox | adds it back |
+| `label:<name>` | adds the label, creating it first if needed | removes it (the label itself stays) |
+| `mark_read` | removes Unread | adds it back |
+
+Label names are matched without regard to case when applying. A rule can't add one of
+Gmail's own labels (such as `Spam` or `Important`). See the README for the details.

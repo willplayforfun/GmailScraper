@@ -1,5 +1,5 @@
 """
-Work out what the rules would do. Nothing here talks to Gmail.
+Work out what the rules would do. Nothing here talks to Gmail (see apply.py).
 
 Per message, in order: protected and excluded messages are left alone; a "keep"
 rule beats every other rule; "trash" replaces all other actions; otherwise the
@@ -57,7 +57,8 @@ def _needed(action: str, state: mail.MessageState) -> bool:
     if action == "mark_read":
         return state.unread
     label = label_of(action)
-    return label is None or label not in state.labels
+    # Gmail label names don't differ by case alone
+    return label is None or label.casefold() not in {n.casefold() for n in state.labels}
 
 
 def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = None) -> Plan:

@@ -22,7 +22,9 @@ FIELDS = {
     "size": ("Size", ("larger than", "no larger than")),
     "unread": ("Unread", ("is",)),
     "in_inbox": ("In inbox", ("is",)),
+    "starred": ("Starred", ("is",)),
 }
+FLAG_FIELDS = ("unread", "in_inbox", "starred")   # yes or no
 NEGATIVE = ("is not", "does not contain", "no larger than")
 LIST_FIELDS = ("from", "from_domain", "category", "label")
 _TEXT_KEYS = {"subject": "subject_contains", "body": "body_contains"}
@@ -51,8 +53,13 @@ class RuleForm:
     hidden_unless: list[dict] = field(default_factory=list)  # kept as written
 
 
-def sender_form(addresses: list[str], kind: str = "trash", **action) -> RuleForm:
-    return RuleForm(kind=kind, conditions=[Condition("from", "is", list(addresses))], **action)
+def sender_form(addresses: list[str], kind: str = "trash", skip_starred: bool = False,
+                **action) -> RuleForm:
+    """A new rule for these senders; skip_starred adds the "Starred is No" filter."""
+    conditions = [Condition("from", "is", list(addresses))]
+    if skip_starred:
+        conditions.append(Condition("starred", "is", False))
+    return RuleForm(kind=kind, conditions=conditions, **action)
 
 
 def _as_list(value) -> list:
@@ -79,7 +86,7 @@ def to_form(data: dict) -> RuleForm:
         elif key in _TEXT_KEYS.values():
             name = key.removesuffix("_contains")
             form.conditions += [Condition(name, "contains", v) for v in _as_list(value)]
-        elif key in ("unread", "in_inbox"):
+        elif key in FLAG_FIELDS:
             form.conditions.append(Condition(key, "is", value))
         else:
             name, operator = next(k for k, v in _NUMBER_KEYS.items() if v == key)
@@ -120,7 +127,7 @@ def from_form(form: RuleForm) -> dict:
             values = value if name in LIST_FIELDS else [value.strip()]
             target[key] = list(dict.fromkeys([*target.get(key, []), *values]))
             continue
-        key = name if name in ("unread", "in_inbox") else _NUMBER_KEYS[name, operator]
+        key = name if name in FLAG_FIELDS else _NUMBER_KEYS[name, operator]
         if key in target:
             raise RuleError(f"'{title} {operator}' is used twice.", index)
         if not isinstance(value, bool):
@@ -128,7 +135,7 @@ def from_form(form: RuleForm) -> dict:
                 raise RuleError(f"'{title} {operator}' needs a whole number.", index)
             value = int(value)
         target[key] = value
-    if not match:
+    if not match or match == {"starred": False}:   # that alone is nearly all mail
         raise RuleError("Add at least one filter that isn't a 'not'.", "filters")
     if form.kind == "organize" and form.add_labels and not form.labels:
         raise RuleError("Enter a label, or untick Add labels.", "labels")

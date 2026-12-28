@@ -178,7 +178,7 @@ class SendersView(ctk.CTkFrame):
         addresses = self._chosen()
         if not addresses:
             return
-        form = sender_form(addresses, kind, **action)
+        form = sender_form(addresses, kind, self.app.settings.add_starred_filter, **action)
         try:
             self.app.store.add_rule({**from_form(form), "name": suggested_name(form)})
         except (ValueError, OSError) as exc:

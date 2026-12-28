@@ -1,4 +1,5 @@
 """Everything the screens show, loaded off the Tk thread."""
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,16 +18,18 @@ class Snapshot:
     error: str = ""
     gmail_labels: list[str] = field(default_factory=list)   # labels that exist
     labels: list[str] = field(default_factory=list)         # plus ones rules would create
+    at: float = 0.0                    # the time ages in the plan are measured from
 
 
-def load_snapshot(db_path: Path, store: CleanerStore) -> Snapshot:
-    conn = mail.open_mail(db_path, store.index_path)
+def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None) -> Snapshot:
+    at = time.time() if at is None else at
+    conn = mail.open_mail(db_path, store.index_path, state_path=store.state_path)
     try:
         senders = mail.sender_stats(conn)
         gmail_labels = sorted(mail.user_label_names(conn), key=str.casefold)
         order = {mid: i for i, mid in enumerate(mail.newest_ids(conn))}
         try:
-            plan = build_plan(conn, store.load_rules(), store.load_exclusions())
+            plan = build_plan(conn, store.load_rules(), store.load_exclusions(), now=at)
         except (RuleError, OSError) as exc:
             # A bad rules or exclusions file: keep senders browsable, show no plan
             return Snapshot(senders, {}, None, order, f"No plan: {exc}",
@@ -39,6 +42,6 @@ def load_snapshot(db_path: Path, store: CleanerStore) -> Snapshot:
                           if (label := label_of(a)) is not None}
         labels = sorted(planned_labels | set(gmail_labels), key=str.casefold)
         return Snapshot(senders, planned, plan, order,
-                        gmail_labels=gmail_labels, labels=labels)
+                        gmail_labels=gmail_labels, labels=labels, at=at)
     finally:
         conn.close()

@@ -65,8 +65,8 @@ def plan_for(db_path, *rules, excluded=()):
 
 def test_protections_and_domain_matching(db_path):
     plan = plan_for(db_path, rule(from_domain="shop.com", older_than_days=30))
-    assert set(plan.changes) == {"old", "order", "sub"}
-    assert plan.results[0].protected == 2  # starred, thread I replied in
+    assert set(plan.changes) == {"old", "order", "starred", "sub"}
+    assert plan.results[0].protected == 1  # thread I replied in
 
 
 def test_unless_keep_and_exclusions(db_path):
@@ -75,7 +75,7 @@ def test_unless_keep_and_exclusions(db_path):
         rule(from_domain="shop.com", unless=[{"subject_contains": "order"}]),
         rule("keep new", actions=["keep"], newer_than_days=30),
         excluded=["sub"])
-    assert set(plan.changes) == {"old"}
+    assert set(plan.changes) == {"old", "starred"}
     assert (plan.results[0].kept, plan.results[0].excluded) == (1, 1)
 
 
@@ -244,7 +244,7 @@ def test_snapshot(db_path, tmp_path):
     store.add_rule({"name": "n", "match": {"from": "deals@shop.com"}, "actions": ["label:New"]})
     snapshot = load_snapshot(db_path, store)
     assert not snapshot.error
-    assert snapshot.planned_by_sender == {"deals@shop.com": 3}
+    assert snapshot.planned_by_sender == {"deals@shop.com": 4}
     assert "New" in snapshot.labels and "New" not in snapshot.gmail_labels
     assert next(iter(snapshot.order)) == "new"   # newest first
 
@@ -256,3 +256,13 @@ def test_snapshot_without_a_plan_still_lists_senders(db_path, tmp_path):
     snapshot = load_snapshot(db_path, store)
     assert snapshot.plan is None and "bad.json" in snapshot.error
     assert snapshot.senders
+
+
+def test_starred_filter_on_new_rules(db_path):
+    form = sender_form(["deals@shop.com"], skip_starred=True)
+    data = {**from_form(form), "name": "n"}
+    assert data["match"] == {"from": ["deals@shop.com"], "starred": False}
+    assert to_form(data).conditions == form.conditions
+    assert "starred" not in plan_for(db_path, parse_rule(data, Path("t.json"), "t")).changes
+    with pytest.raises(RuleError):
+        from_form(RuleForm(conditions=[Condition("starred", "is", False)]))

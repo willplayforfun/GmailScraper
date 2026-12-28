@@ -13,7 +13,7 @@ SIMPLE_ACTIONS = ("trash", "archive", "mark_read", "keep")
 
 _TEXT_LIST_KEYS = ("from", "from_domain", "subject_contains", "body_contains")
 _COUNT_KEYS = ("older_than_days", "newer_than_days", "larger_than_kb")
-_FLAG_KEYS = ("unread", "in_inbox")
+_FLAG_KEYS = ("unread", "in_inbox", "starred")
 MATCH_KEYS = (*_TEXT_LIST_KEYS, "category", "label", *_COUNT_KEYS, *_FLAG_KEYS)
 
 

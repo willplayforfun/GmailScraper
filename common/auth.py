@@ -10,17 +10,18 @@ logger = logging.getLogger(__name__)
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
 
-def authorize(config_dir: str | Path, timeout_seconds: int | None = None) -> Credentials:
-    """Sign in through the browser using credentials.json and save token.json."""
+def authorize(config_dir: str | Path, timeout_seconds: int | None = None,
+              scopes: list[str] = SCOPES, token_name: str = "token.json") -> Credentials:
+    """Sign in through the browser using credentials.json and save the token."""
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     config_dir = Path(config_dir)
     flow = InstalledAppFlow.from_client_secrets_file(
-        str(config_dir / "credentials.json"), SCOPES
+        str(config_dir / "credentials.json"), scopes
     )
     # run_local_server opens the browser and handles the redirect automatically.
     creds = flow.run_local_server(port=0, timeout_seconds=timeout_seconds)
-    _save_credentials(creds, config_dir / "token.json")
+    _save_credentials(creds, config_dir / token_name)
     return creds
 
 
@@ -35,15 +36,16 @@ def has_usable_token(config_dir: str | Path) -> bool:
     return bool(creds.refresh_token)
 
 
-def load_credentials(config_dir: str | Path) -> Credentials:
-    """Load and (if needed) refresh credentials from token.json."""
-    token_path = Path(config_dir) / "token.json"
+def load_credentials(config_dir: str | Path, scopes: list[str] = SCOPES,
+                     token_name: str = "token.json") -> Credentials:
+    """Load and (if needed) refresh credentials from a saved token."""
+    token_path = Path(config_dir) / token_name
     if not token_path.exists():
         raise FileNotFoundError(
-            f"token.json not found at {token_path}. "
+            f"{token_name} not found at {token_path}. "
             "Run python -m gmail_scraper.cmd.bootstrap_auth on the host first to generate it."
         )
-    creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
+    creds = Credentials.from_authorized_user_file(str(token_path), scopes)
     if not creds.valid:
         if creds.expired and creds.refresh_token:
             logger.info("Refreshing expired access token")

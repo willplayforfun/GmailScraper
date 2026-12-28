@@ -2,7 +2,7 @@
 import customtkinter as ctk
 
 from common import theme
-from gmail_cleaner.cmd.rule_form import FIELDS, LIST_FIELDS, NEGATIVE, Condition
+from gmail_cleaner.cmd.rule_form import FIELDS, FLAG_FIELDS, LIST_FIELDS, NEGATIVE, Condition
 from gmail_cleaner.cmd.rules import CATEGORIES, RuleError
 
 from .tag_entry import TagEntry
@@ -70,7 +70,7 @@ class FilterRow(ctk.CTkFrame):
                 allow_new=field in ("from", "from_domain"), width=_VALUE_WIDTH,
                 on_change=self.builder.changed)
             widget.pack(anchor="w")
-        elif field in ("unread", "in_inbox"):
+        elif field in FLAG_FIELDS:
             widget = ctk.CTkOptionMenu(self.value_frame, width=90, values=list(_YES_NO),
                                        command=lambda _v: self.builder.changed(), **NEUTRAL_MENU)
             widget.set("No" if value is False else "Yes")
@@ -101,7 +101,7 @@ class FilterRow(ctk.CTkFrame):
         field, widget = self.field, self.value_widget
         if field in LIST_FIELDS:
             value = widget.get() if typed else list(widget.values)
-        elif field in ("unread", "in_inbox"):
+        elif field in FLAG_FIELDS:
             value = _YES_NO[widget.get()]
         else:
             value = widget.get().strip()
