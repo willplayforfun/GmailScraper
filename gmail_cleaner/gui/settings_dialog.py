@@ -18,7 +18,6 @@ class CleanerSettingsDialog(SettingsDialog):
         self._rules_var = self.track(ctk.StringVar(value=self.settings.rules_dir or ""))
         self.directory_row("Rules directory", self._rules_var,
                            default=self._default_rules_dir,
-                           placeholder="default (cleaner/rules/ in the data directory)",
                            hint="Leave blank to use cleaner/rules/ in the data directory.")
 
     def _default_rules_dir(self) -> Path:

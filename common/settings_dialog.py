@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tkinter.filedialog as fd
+import tkinter.font as tkfont
 import tkinter.messagebox as mb
 from pathlib import Path
 
@@ -57,6 +58,7 @@ class SettingsDialog(ctk.CTkToplevel):
         self._dirty = False
         self._tracked: list = []
         self._saved_values: list = []
+        self._hint_updaters: list = []   # refresh the automatic paths shown in blank fields
 
         self._build_ui()
         self._saved_values = self._values()
@@ -72,14 +74,18 @@ class SettingsDialog(ctk.CTkToplevel):
         self._tracked.append(variable)
         return variable
 
-    def directory_row(self, title: str, variable, default, placeholder: str, hint: str) -> None:
-        """A directory setting: entry, Browse and an "open" button. Blank means default()."""
+    def directory_row(self, title: str, variable, default, hint: str) -> None:
+        """
+        A directory setting: entry, Browse and an "open" button. Blank means
+        default(), which the blank entry shows in grey.
+        """
         ctk.CTkLabel(self, text=title, font=ctk.CTkFont(weight="bold"),
                      anchor="w").pack(fill="x", padx=20, pady=6)
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(fill="x", padx=20, pady=(0, 6))
-        ctk.CTkEntry(row, textvariable=variable, placeholder_text=placeholder).pack(
-            side="left", fill="x", expand=True, padx=(0, 8))
+        entry = ctk.CTkEntry(row, textvariable=variable)
+        entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self._show_default(entry, variable, default)
         ctk.CTkButton(row, text="Browse…", width=90,
                       command=lambda: self._browse_dir(variable, title)).pack(side="left")
         open_button = ctk.CTkButton(
@@ -90,6 +96,47 @@ class SettingsDialog(ctk.CTkToplevel):
         Tooltip(open_button, "Open directory")
         ctk.CTkLabel(self, text=hint, font=ctk.CTkFont(size=11), text_color=("gray45", "gray55"),
                      anchor="w").pack(fill="x", padx=20, pady=(0, 12))
+
+    def _show_default(self, entry, variable, default) -> None:
+        """
+        Grey text over a blank, unfocused entry. CTkEntry's own placeholder
+        doesn't work together with a textvariable.
+        """
+        font = ctk.CTkFont()
+        label = ctk.CTkLabel(entry, text="", anchor="w", height=20, font=font,
+                             fg_color=entry.cget("fg_color"),
+                             text_color=entry.cget("placeholder_text_color"))
+        label.bind("<Button-1>", lambda _e: entry.focus_set())
+        focused = False
+
+        def update() -> None:
+            if focused or variable.get():
+                label.place_forget()
+                return
+            scale = ctk.ScalingTracker.get_widget_scaling(entry)
+            room = entry.winfo_width() - 16 * scale
+            measure = tkfont.Font(font=label._apply_font_scaling(font)).measure
+            text = str(default())
+            if measure(text) > room:   # keep the end of a long path, which tells it apart
+                while text and measure("…" + text) > room:
+                    text = text[1:]
+                text = "…" + text
+            label.configure(text=text)
+            label.place(x=8, rely=0.5, anchor="w")
+
+        def focus(now: bool) -> None:
+            nonlocal focused
+            focused = now
+            update()
+
+        entry.bind("<FocusIn>", lambda _e: focus(True))
+        entry.bind("<FocusOut>", lambda _e: focus(False))
+        entry.bind("<Configure>", lambda _e: update())   # fit the path to the entry's width
+        self._hint_updaters.append(update)
+
+    def _update_hints(self) -> None:
+        for update in self._hint_updaters:
+            update()
 
     def separator(self, pady: int = 8) -> None:
         ctk.CTkFrame(self, height=1, fg_color=("gray80", "gray25")).pack(
@@ -119,7 +166,6 @@ class SettingsDialog(ctk.CTkToplevel):
         self._dir_var = self.track(ctk.StringVar(value=self.settings.data_dir or ""))
         self.directory_row("Data directory", self._dir_var,
                            default=lambda: exe_dir() / "data",
-                           placeholder="default (data/ next to exe)",
                            hint="Leave blank to use the default location (data/ next to the exe).")
         self.separator(pady=4)
 
@@ -146,6 +192,7 @@ class SettingsDialog(ctk.CTkToplevel):
     def _check_dirty(self, *_) -> None:
         if not self._saved_values:     # still building
             return
+        self._update_hints()           # one default can depend on another field
         dirty = self._values() != self._saved_values
         if dirty == self._dirty:
             return

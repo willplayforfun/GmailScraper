@@ -69,6 +69,10 @@ class PlanView(ctk.CTkFrame):
     def plan(self):
         return self.app.snapshot.plan if self.app.snapshot else None
 
+    def set_loading(self, loading: bool) -> None:
+        self.rules.set_loading(loading)
+        self.messages.set_loading(loading)
+
     def refresh(self) -> None:
         plan = self.plan
         if plan is None:

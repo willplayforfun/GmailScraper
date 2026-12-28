@@ -14,12 +14,11 @@ from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.settings import CleanerSettings
 from gmail_cleaner.cmd.store import CleanerStore
 
-from . import formats
 from .plan_view import PlanView
 from .senders_view import SendersView
 from .session import Snapshot, load_snapshot
 from .settings_dialog import CleanerSettingsDialog
-from .widgets import style_tables
+from .widgets import PlanSummary, style_tables
 
 _RESOURCES = Path(__file__).parents[1] / "resources"
 _LOGO_PNG = _RESOURCES / "logo_transparent_120.png"
@@ -53,17 +52,16 @@ class App(ctk.CTk):
             header, text="⚙", width=36, height=28, fg_color="transparent",
             text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
             command=lambda: CleanerSettingsDialog(self))
-        settings_button.pack(side="right", padx=3)
+        settings_button.pack(side="right", anchor="n", padx=3)
         Tooltip(settings_button, "Settings Menu")
         reload_button = ctk.CTkButton(
             header, text="↻", width=36, height=28, fg_color="transparent",
             text_color=("gray10", "gray90"), hover_color=("gray80", "gray25"),
             font=ctk.CTkFont(size=18), command=self.reload)
-        reload_button.pack(side="right", padx=3)
+        reload_button.pack(side="right", anchor="n", padx=3)
         Tooltip(reload_button, "Reload data and rules from disk")
-        self.summary = ctk.CTkLabel(header, text="", anchor="w",
-                                    font=ctk.CTkFont(size=14, weight="bold"))
-        self.summary.pack(side="left", fill="x", expand=True)
+        self.summary = PlanSummary(header)
+        self.summary.pack(side="left")
         self.status = ctk.CTkLabel(self, text="", anchor="w", justify="left", wraplength=1100)
 
         tabs = self.tabs = ctk.CTkTabview(self)
@@ -102,6 +100,10 @@ class App(ctk.CTk):
         self._generation += 1
         generation, db_path, store = self._generation, self.db_path(), self.store
         self._say("Working out the plan…")
+        if self.snapshot is None:   # nothing to show meanwhile; later reloads keep the old data
+            self.summary.show_loading()
+            self.senders.set_loading(True)
+            self.plan_view.set_loading(True)
 
         def work() -> None:
             try:
@@ -124,20 +126,18 @@ class App(ctk.CTk):
             self.after(100, self._poll)
 
     def _show(self, result) -> None:
+        self.senders.set_loading(False)
+        self.plan_view.set_loading(False)
         if isinstance(result, Exception):
             self.snapshot = None
-            self.summary.configure(text="No mail loaded")
+            self.summary.show_message("No mail loaded")
             self._say(str(result), error=True)
         else:
             self.snapshot = result
             if result.plan:
-                t = result.plan.totals()
-                self.summary.configure(text=(
-                    f"Plan: trash {t['trash']:,} ({formats.size(t['trash_bytes'])}) · "
-                    f"archive {t['archive']:,} · label {t['label']:,} · "
-                    f"mark read {t['mark_read']:,}"))
+                self.summary.show_totals(result.plan.totals())
             else:
-                self.summary.configure(text="No plan")
+                self.summary.show_message("No plan")
             self._say(result.error, error=bool(result.error))
         self.senders.refresh()
         self.plan_view.refresh()

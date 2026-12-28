@@ -1,4 +1,4 @@
-"""Small shared widgets: a sortable table and a read-only text box."""
+"""Small shared widgets: a sortable table, a read-only text box, a spinner and the plan summary."""
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
@@ -7,16 +7,53 @@ import customtkinter as ctk
 
 from common.tooltip import Tooltip
 
+from . import formats
+
 
 # Grey rather than blue for drop-downs
 NEUTRAL_MENU = {"fg_color": ("gray80", "gray30"), "button_color": ("gray70", "gray35"),
                 "button_hover_color": ("gray60", "gray45"), "text_color": ("gray10", "gray90")}
 
 
+TABLE_BACK = ("#ffffff", "#2b2b2b")   # light, dark
+
+
+class Spinner(tk.Canvas):
+    """A turning arc, centred over whatever it is started on."""
+
+    def __init__(self, parent, background: tuple[str, str], size: int = 36) -> None:
+        dark = ctk.get_appearance_mode() == "Dark"
+        scale = ctk.ScalingTracker.get_widget_scaling(parent)
+        side, line = round(size * scale), max(2, round(size * scale / 9))
+        super().__init__(parent, width=side, height=side, bg=background[dark],
+                         highlightthickness=0, borderwidth=0)
+        self._arc = self.create_arc(line, line, side - line, side - line, start=90, extent=100,
+                                    style="arc", width=line,
+                                    outline="#3b8ed0" if not dark else "#4a9fe0")
+        self._angle, self._job = 90, None
+
+    def start(self) -> None:
+        self.place(relx=0.5, rely=0.5, anchor="center")
+        if self._job is None:
+            self._turn()
+
+    def stop(self) -> None:
+        if self._job is not None:
+            self.after_cancel(self._job)
+            self._job = None
+        self.place_forget()
+
+    def _turn(self) -> None:
+        self._angle = (self._angle - 10) % 360
+        self.itemconfigure(self._arc, start=self._angle)
+        self._job = self.after(25, self._turn)
+
+
 def style_tables(root) -> None:
     """Make ttk tables follow the light/dark appearance and the UI scale."""
     dark = ctk.get_appearance_mode() == "Dark"
-    back, fore, head = ("#2b2b2b", "#e6e6e6", "#1f1f1f") if dark else ("#ffffff", "#1a1a1a", "#e8e8e8")
+    back = TABLE_BACK[dark]
+    fore, head = ("#e6e6e6", "#1f1f1f") if dark else ("#1a1a1a", "#e8e8e8")
     family = tkfont.nametofont("TkDefaultFont").actual("family")
     body = tkfont.Font(root=root, family=family, size=10)
     root._table_font = body  # Tk drops fonts that aren't referenced
@@ -82,6 +119,7 @@ class Table(ctk.CTkFrame):
         self.tree.pack(side="left", fill="both", expand=True)
         if on_select:
             self.tree.bind("<<TreeviewSelect>>", lambda _e: on_select())
+        self._spinner = Spinner(self, TABLE_BACK)
         self.page_size, self.on_page = page_size, on_page
         self.page = 0
         self._values: dict[str, tuple] = {}
@@ -94,6 +132,9 @@ class Table(ctk.CTkFrame):
         if not self.page_size:
             return 1
         return max(1, -(-len(self._order) // self.page_size))
+
+    def set_loading(self, loading: bool) -> None:
+        self._spinner.start() if loading else self._spinner.stop()
 
     def set_rows(self, rows) -> None:
         self._values = {iid: values for iid, values, _ in rows}
@@ -214,3 +255,74 @@ class TextPane(ctk.CTkTextbox):
         self.delete("1.0", "end")
         self.insert("1.0", text)
         self.configure(state="disabled")
+
+
+class PlanSummary(ctk.CTkFrame):
+    """A titled box of the plan's totals, one column per action."""
+
+    ACTIONS = (("trash", "Trash"), ("archive", "Archive"), ("label", "Label"),
+               ("mark_read", "Mark read"))
+    _LINE = ("gray75", "gray30")
+    _MUTED = ("gray40", "gray65")
+
+    def __init__(self, parent) -> None:
+        super().__init__(parent, border_width=1, border_color=self._LINE, corner_radius=8)
+        ctk.CTkLabel(self, text="Plan Summary", height=18, anchor="w",
+                     font=ctk.CTkFont(size=12, weight="bold")).pack(fill="x", padx=12, pady=(5, 3))
+        # too thin for CustomTkinter to draw, so the lines also get their colour as bg_color
+        ctk.CTkFrame(self, height=1, fg_color=self._LINE, bg_color=self._LINE,
+                     corner_radius=0).pack(fill="x", padx=1)
+
+        # the totals and the message take turns in the same cell
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="x", padx=12, pady=(5, 7))
+        self._stats = ctk.CTkFrame(body, fg_color="transparent")
+        self._stats.grid(row=0, column=0, sticky="nsew")
+        self._message = ctk.CTkLabel(body, text="", height=40, anchor="w", text_color=self._MUTED)
+
+        self._counts, self._captions = {}, {}
+        for index, (key, name) in enumerate(self.ACTIONS):
+            if index:
+                ctk.CTkFrame(self._stats, width=1, height=1, fg_color=self._LINE,
+                             bg_color=self._LINE, corner_radius=0).grid(row=0, column=2 * index - 1, rowspan=2,
+                                                   sticky="ns", padx=14, pady=3)
+            column = 2 * index
+            self._stats.grid_columnconfigure(column, minsize=round(80 * self._get_widget_scaling()))
+            self._counts[key] = ctk.CTkLabel(self._stats, text="–", height=24, anchor="w",
+                                             font=ctk.CTkFont(size=18, weight="bold"))
+            self._counts[key].grid(row=0, column=column, sticky="w")
+            self._captions[key] = ctk.CTkLabel(self._stats, text=name, height=16, anchor="w",
+                                               font=ctk.CTkFont(size=12), text_color=self._MUTED)
+            self._captions[key].grid(row=1, column=column, sticky="w")
+
+        # covers the totals while loading, so the box is already its full size
+        self._cover = ctk.CTkFrame(body, fg_color=self.cget("fg_color"), corner_radius=0)
+        self._spinner = Spinner(self._cover, self.cget("fg_color"), size=28)
+
+    def show_loading(self) -> None:
+        self._message.grid_remove()
+        self._stats.grid()
+        self._cover.place(x=0, y=0, relwidth=1, relheight=1)
+        self._cover.lift()
+        self._spinner.start()
+
+    def _loaded(self) -> None:
+        self._spinner.stop()
+        self._cover.place_forget()
+
+    def show_totals(self, totals: dict[str, int]) -> None:
+        self._loaded()
+        self._message.grid_remove()
+        self._stats.grid()
+        for key, name in self.ACTIONS:
+            self._counts[key].configure(text=f"{totals[key]:,}")
+            if key == "trash" and totals[key]:
+                name = f"{name} · {formats.size(totals['trash_bytes'])}"
+            self._captions[key].configure(text=name)
+
+    def show_message(self, text: str) -> None:
+        """Shown instead of the totals when there are none."""
+        self._loaded()
+        self._stats.grid_remove()
+        self._message.configure(text=text)
+        self._message.grid(row=0, column=0, sticky="w")

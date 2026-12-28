@@ -9,7 +9,7 @@ from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.rule_form import from_form, sender_form, suggested_name
 
 from . import formats
-from .icons import icon
+from .icons import disabled_colours, icon
 from .rule_dialog import new_rule_dialog
 from .widgets import Pager, Table, TextPane, popup_menu, style_menu
 
@@ -47,12 +47,16 @@ class SendersView(ctk.CTkFrame):
         bar.pack(fill="x", pady=6)
         ctk.CTkLabel(bar, text="New rule for selected:").pack(side="left", padx=(0, 8))
         self.buttons = []
+        self._icons = []   # per button: (enabled, disabled) image, or None
+        grey = disabled_colours(self)
         for text, image, command in (
                 ("Trash", "trash", lambda: self._quick_rule("trash")),
                 ("Archive", "archive", lambda: self._quick_rule("archive")),
                 ("Label ▾", "label", self._drop_labels),
                 ("Advanced…", None, self._advanced_rule)):
-            button = ctk.CTkButton(bar, text=text, image=icon(image) if image else None,
+            images = (icon(image), icon(image, grey)) if image else None
+            self._icons.append(images)
+            button = ctk.CTkButton(bar, text=text, image=images[1] if images else None,
                                    compound="left", width=100, state="disabled", command=command)
             button.pack(side="left", padx=3)
             self.buttons.append(button)
@@ -71,6 +75,9 @@ class SendersView(ctk.CTkFrame):
         self.samples = TextPane(self, height=130)
         self.samples.pack(fill="x")
         self._shown: dict[str, str] = {}   # table row id → sender address
+
+    def set_loading(self, loading: bool) -> None:
+        self.table.set_loading(loading)
 
     def refresh(self) -> None:
         snapshot = self.app.snapshot
@@ -113,8 +120,11 @@ class SendersView(ctk.CTkFrame):
 
     def _selection_changed(self) -> None:
         addresses = self._addresses()
-        for button in self.buttons:
-            button.configure(state="normal" if any(addresses) else "disabled")
+        usable = any(addresses)
+        for button, images in zip(self.buttons, self._icons):
+            button.configure(state="normal" if usable else "disabled")
+            if images:   # CustomTkinter greys the text but not the image
+                button.configure(image=images[0 if usable else 1])
         if len(addresses) != 1:
             self.samples.show(f"{len(addresses)} senders selected" if addresses
                               else "Select a sender to see recent subjects.")
