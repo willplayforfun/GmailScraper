@@ -21,6 +21,12 @@ datas = collect_data_files("customtkinter")
 repo_root = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 icon_path = os.path.join(repo_root, "gmail_scraper", "gui", "assets", "icon.ico")
 
+# Window icons, at the same relative paths as in the source tree
+datas += [
+    (os.path.join(repo_root, "gmail_scraper", "resources", "logo_transparent_120.png"), "gmail_scraper/resources"),
+    (icon_path, "gmail_scraper/gui/assets"),
+]
+
 a = Analysis(
     [os.path.join(SPECPATH, "gui_main.py")],
     pathex=[repo_root],

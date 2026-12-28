@@ -1,7 +1,9 @@
 """Main window of the cleaner. Nothing here can change Gmail yet."""
 import argparse
 import queue
+import sys
 import threading
+import tkinter as tk
 from pathlib import Path
 
 import customtkinter as ctk
@@ -19,6 +21,10 @@ from .session import Snapshot, load_snapshot
 from .settings_dialog import CleanerSettingsDialog
 from .widgets import style_tables
 
+_RESOURCES = Path(__file__).parents[1] / "resources"
+_LOGO_PNG = _RESOURCES / "logo_transparent_120.png"
+_ICON_ICO = _RESOURCES / "icon.ico"   # the same logo, for Windows
+
 
 class App(ctk.CTk):
     def __init__(self, scale_override: float | None = None, data_dir: str | None = None) -> None:
@@ -28,6 +34,7 @@ class App(ctk.CTk):
         self.title("Gmail Cleaner")
         self.geometry("1150x760")
         self.minsize(900, 600)
+        self._set_icon()
         ctk.set_appearance_mode("system")
         ctk.set_default_color_theme("blue")
         style_tables(self)
@@ -70,6 +77,15 @@ class App(ctk.CTk):
         self.bind("<Delete>", self._delete_pressed)   # dialogs don't pass their keys here
         self.after(100, self._poll)
         self.reload()
+
+    def _set_icon(self) -> None:
+        if sys.platform == "win32":
+            # CustomTkinter puts its own icon on the window unless iconbitmap is called
+            self.iconbitmap(default=str(_ICON_ICO))
+            self.iconbitmap(str(_ICON_ICO))
+        else:
+            self._icon = tk.PhotoImage(file=str(_LOGO_PNG))
+            self.iconphoto(True, self._icon)   # True: dialogs get it too
 
     def _delete_pressed(self, _event) -> None:
         if self.tabs.get() == "Rules":
