@@ -59,15 +59,17 @@ class SendersView(ctk.CTkFrame):
         for text, image, command in (
                 ("Trash", "trash", lambda: self._quick_rule("trash")),
                 ("Archive", "archive", lambda: self._quick_rule("organize", archive=True)),
-                ("Label ▾", "label", self._drop_labels),
-                ("Advanced…", None, self._advanced_rule)):
-            images = (icon(image), icon(image, grey)) if image else None
+                ("Label ▾", "label", self._drop_labels)):
+            images = (icon(image), icon(image, grey))
             self._icons.append(images)
-            button = ctk.CTkButton(bar, text=text, image=images[1] if images else None,
+            button = ctk.CTkButton(bar, text=text, image=images[1],
                                    compound="left", width=100, state="disabled", command=command)
             button.pack(side="left", padx=3)
             self.buttons.append(button)
         self.label_button = self.buttons[2]
+        # usable with no selection: the rule's filters can be anything
+        ctk.CTkButton(bar, text="Advanced…", width=100,
+                      command=self._advanced_rule).pack(side="left", padx=3)
 
         self.label_menu = tk.Menu(self, tearoff=False)     # under the Label button
         self.menu = tk.Menu(self, tearoff=False)           # right-click
@@ -143,8 +145,8 @@ class SendersView(ctk.CTkFrame):
         usable = any(addresses)
         for button, images in zip(self.buttons, self._icons):
             button.configure(state="normal" if usable else "disabled")
-            if images:   # CustomTkinter greys the text but not the image
-                button.configure(image=images[0 if usable else 1])
+            # CustomTkinter greys the text but not the image
+            button.configure(image=images[0 if usable else 1])
         if len(addresses) != 1:
             self.samples.show(f"{len(addresses)} senders selected" if addresses
                               else "Select a sender to see recent subjects.")
@@ -230,5 +232,4 @@ class SendersView(ctk.CTkFrame):
             new_rule_dialog(self.app, self._chosen(), "organize", add_labels=True)
 
     def _advanced_rule(self) -> None:
-        if self._chosen():
-            new_rule_dialog(self.app, self._chosen())
+        new_rule_dialog(self.app, self._chosen())
