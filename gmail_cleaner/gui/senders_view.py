@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 import customtkinter as ctk
 
 from common import theme
+from common.tooltip import Tooltip
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.rule_form import from_form, sender_form, suggested_name
-from gmail_cleaner.cmd.settings import CleanerSettings
 
 from .icons import disabled_colours, icon
 from .rule_dialog import new_rule_dialog
@@ -47,7 +47,9 @@ class SendersView(ctk.CTkFrame):
             ("newest", "Newest", 95, "e"), ("rules", "Rules", 60, "e"),
             ("planned", "Planned", 75, "e"),
         ], on_select=self._selection_changed, page_size=_PAGE_SIZE,
-           on_page=self._page_changed)
+           on_page=self._page_changed, striped=True,
+           on_sort=lambda column, desc: app.save_sort("senders", column, desc))
+        self.table.restore_sort(app.settings.table_sorts.get("senders"))
         self.table.pack(fill="both", expand=True)
         self.table.hide_columns(app.settings.hidden_sender_columns)
 
@@ -68,6 +70,8 @@ class SendersView(ctk.CTkFrame):
             button.pack(side="left", padx=3)
             self.buttons.append(button)
         self.label_button = self.buttons[2]
+        Tooltip(self.buttons[0], "[Delete]")
+        Tooltip(self.buttons[1], "[Backspace]")
         # usable with no selection: the rule's filters can be anything
         ctk.CTkButton(bar, text="Advanced…", width=100,
                       command=self._advanced_rule).pack(side="left", padx=3)
@@ -184,14 +188,7 @@ class SendersView(ctk.CTkFrame):
         popup_menu(self.label_menu, button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
     def _save_columns(self, hidden: list[str]) -> None:
-        self.app.settings.hidden_sender_columns = hidden
-        # from the file, so a --data-dir given for this run isn't saved along with it
-        saved = CleanerSettings.load()
-        saved.hidden_sender_columns = hidden
-        try:
-            saved.save()
-        except OSError as exc:
-            mb.showerror("Couldn't save", str(exc), parent=self)
+        self.app.save_preference("hidden_sender_columns", hidden)
 
     def _show_menu(self, event) -> None:
         if self.table.tree.identify_region(event.x, event.y) == "heading":

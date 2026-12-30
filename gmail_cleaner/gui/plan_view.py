@@ -27,15 +27,18 @@ class PlanView(ctk.CTkFrame):
         self.app = app
         self.grid_columnconfigure(0, weight=2, uniform="plan")
         self.grid_columnconfigure(1, weight=5, uniform="plan")
-        self.grid_rowconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+
+        self.filter = TagEntry(self, width=240, placeholder="Filter by sender or domain",
+                               on_change=self._filter_changed, paste_list=True)
+        self.filter.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.filter.follow_width()
 
         left = ctk.CTkFrame(self, fg_color="transparent")
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        self.filter = TagEntry(left, width=240, placeholder="Filter by sender or domain",
-                               on_change=self._filter_changed, paste_list=True)
-        self.filter.pack(fill="x", pady=(0, 6))
+        left.grid(row=1, column=0, sticky="nsew", padx=(0, 8))
         self.rules = Table(left, [("rule", "Rule", 170, "w"), ("changes", "Changes", 75, "e")],
-                           on_select=self._rule_selected, sortable=False, selectmode="extended")
+                           on_select=self._rule_selected, sortable=False, selectmode="extended",
+                           striped=True)
         self.rules.pack(fill="both", expand=True)
         # for the top row, which sums up the rules rather than being one
         self.rules.tree.tag_configure("summary", font=app._table_italic)
@@ -55,11 +58,14 @@ class PlanView(ctk.CTkFrame):
         self.rules.tree.bind(theme.RIGHT_CLICK, self._show_menu)
 
         right = ctk.CTkFrame(self, fg_color="transparent")
-        right.grid(row=0, column=1, sticky="nsew")
+        right.grid(row=1, column=1, sticky="nsew")
         self.messages = Table(right, [
             ("date", "Date", 90, "w"), ("from", "From", 180, "w"),
             ("subject", "Subject", 260, "w"), ("action", "Action", 110, "w"),
-        ], on_select=self._message_selected, on_bottom=self._load_more)
+        ], on_select=self._message_selected, on_bottom=self._load_more,
+           striped=True,
+           on_sort=lambda column, desc: app.save_sort("messages", column, desc))
+        self.messages.restore_sort(app.settings.table_sorts.get("messages"))
         self.messages.pack(fill="both", expand=True)
         bar = ctk.CTkFrame(right, fg_color="transparent")
         bar.pack(fill="x", pady=6)

@@ -10,3 +10,5 @@ class CleanerSettings(CommonSettings):
     add_starred_filter: bool = True  # start new rules with "Starred is No"
     ignore_trashed: bool = True      # leave mail in Trash out of lists and counts
     hidden_sender_columns: list[str] = field(default_factory=list)
+    # table name → [column, descending]
+    table_sorts: dict[str, list] = field(default_factory=dict)

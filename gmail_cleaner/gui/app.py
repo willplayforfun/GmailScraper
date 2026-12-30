@@ -2,6 +2,7 @@
 import argparse
 import sys
 import tkinter as tk
+import tkinter.messagebox as mb
 from pathlib import Path
 
 import customtkinter as ctk
@@ -112,6 +113,21 @@ class App(ctk.CTk):
 
     def db_path(self) -> Path:
         return self.settings.db_path()
+
+    def save_preference(self, name: str, value) -> None:
+        """Keep one setting of how the window looks for next time."""
+        setattr(self.settings, name, value)
+        # from the file, so a --data-dir given for this run isn't saved along with it
+        saved = CleanerSettings.load()
+        setattr(saved, name, value)
+        try:
+            saved.save()
+        except OSError as exc:
+            mb.showerror("Couldn't save", str(exc), parent=self)
+
+    def save_sort(self, table: str, column: str, descending: bool) -> None:
+        self.save_preference("table_sorts",
+                             {**self.settings.table_sorts, table: [column, descending]})
 
     def open_mail(self):
         return mail.open_mail(self.db_path(), self.store.index_path, refresh=False)

@@ -16,6 +16,7 @@ NEUTRAL_MENU = {"fg_color": ("gray80", "gray30"), "button_color": ("gray70", "gr
 
 
 TABLE_BACK = ("#ffffff", "#2b2b2b")   # light, dark
+STRIPE_BACK = ("#eef1f5", "#333333")  # every other row of a striped table
 
 
 class Spinner(tk.Canvas):
@@ -101,11 +102,13 @@ class Table(ctk.CTkFrame):
     clicking a heading sorts by sort_values when sortable. With a page_size, only
     that many rows are in the tree at once; sorting still covers all of them.
     on_page is called whenever the page or the number of pages may have changed.
-    on_bottom is called when the user scrolls to the end.
+    on_bottom is called when the user scrolls to the end. striped shades every
+    other row. on_sort(column, descending) is called when a heading is clicked.
     """
 
     def __init__(self, parent, columns, on_select=None, sortable=True, selectmode="extended",
-                 page_size: int | None = None, on_page=None, on_bottom=None):
+                 page_size: int | None = None, on_page=None, on_bottom=None,
+                 striped=False, on_sort=None):
         super().__init__(parent, fg_color="transparent")
         self.columns = [c[0] for c in columns]
         self.tree = ttk.Treeview(self, columns=self.columns, show="headings", selectmode=selectmode)
@@ -123,6 +126,10 @@ class Table(ctk.CTkFrame):
         self.tree.pack(side="left", fill="both", expand=True)
         if on_select:
             self.tree.bind("<<TreeviewSelect>>", lambda _e: on_select())
+        self.striped = striped
+        if striped:
+            self.tree.tag_configure("stripe",
+                                    background=STRIPE_BACK[ctk.get_appearance_mode() == "Dark"])
         if selectmode == "extended":
             self._bind_range_selection()
         self._spinner = Spinner(self, TABLE_BACK)
@@ -133,6 +140,7 @@ class Table(ctk.CTkFrame):
         self._order: list[str] = []
         self._sorted: tuple[int, bool] | None = None
         self._column_menu: tk.Menu | None = None
+        self.on_sort = on_sort
 
     @property
     def page_count(self) -> int:
@@ -210,6 +218,7 @@ class Table(ctk.CTkFrame):
             self._apply_sort()
             for position, iid in enumerate(self._order):
                 self.tree.move(iid, "", position)
+        self._stripe()
 
     def set_cell(self, iid: str, column: str, value: str) -> None:
         """Change one cell where it is, without moving anything."""
@@ -286,6 +295,7 @@ class Table(ctk.CTkFrame):
         self.tree.delete(*self.tree.get_children())
         for iid in shown:
             self.tree.insert("", tk.END, iid=iid, values=self._values[iid])
+        self._stripe()
         keep = [i for i in shown if i in selected]
         if keep:
             self.tree.selection_set(keep)
@@ -293,6 +303,13 @@ class Table(ctk.CTkFrame):
             self.tree.focus(focused)
         if self.on_page:
             self.on_page()
+
+    def _stripe(self) -> None:
+        if not self.striped:
+            return
+        for position, iid in enumerate(self.tree.get_children()):
+            tags = [t for t in self.tree.item(iid, "tags") or () if t != "stripe"]
+            self.tree.item(iid, tags=tags + ["stripe"] if position % 2 else tags)
 
     def _sort(self, column: int) -> None:
         was = self._sorted
@@ -303,6 +320,13 @@ class Table(ctk.CTkFrame):
         self._sorted = (column, descending)
         self._apply_sort()
         self.show_page(0)
+        if self.on_sort:
+            self.on_sort(self.columns[column], descending)
+
+    def restore_sort(self, saved) -> None:
+        """Sort rows from now on by a saved (column, descending). Ignored if it doesn't fit."""
+        if isinstance(saved, (list, tuple)) and len(saved) == 2 and saved[0] in self.columns:
+            self._sorted = (self.columns.index(saved[0]), bool(saved[1]))
 
     def _apply_sort(self) -> None:
         if self._sorted:

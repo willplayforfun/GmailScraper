@@ -63,6 +63,16 @@ class TagEntry(ctk.CTkFrame):
         self.bind("<Destroy>", lambda _e: self.close_list())
         self._draw_chips()
 
+    def follow_width(self) -> None:
+        """Wrap the chips at whatever width the box is given, not a fixed one."""
+        def resized(event) -> None:
+            width = int(event.width / self._get_widget_scaling())
+            if width != self._width:
+                self._width = width
+                self._draw_chips()
+
+        self.bind("<Configure>", resized, add="+")
+
     # ── values ────────────────────────────────────────────────────────────────
 
     def get(self) -> list[str]:
