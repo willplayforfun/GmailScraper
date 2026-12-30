@@ -80,6 +80,7 @@ class SendersView(ctk.CTkFrame):
         self.menu.add_cascade(label="Label", menu=self.label_submenu)
         self.menu.add_command(label="Advanced…", command=self._advanced_rule)
         self.menu.add_separator()
+        self.menu.add_command(label="View corresponding rules", command=self._view_rules)
         self.menu.add_command(label="Copy senders", command=self._copy_senders)
         self.table.tree.bind(theme.RIGHT_CLICK, self._show_menu)
 
@@ -206,6 +207,10 @@ class SendersView(ctk.CTkFrame):
         self._fill_labels(self.label_submenu)
         style_menu(self.menu, self.winfo_toplevel())
         popup_menu(self.menu, event.x_root, event.y_root)
+
+    def _view_rules(self) -> None:
+        if addresses := self._chosen():
+            self.app.show_rules(addresses)
 
     def _copy_senders(self) -> None:
         """The selected addresses, one per line."""

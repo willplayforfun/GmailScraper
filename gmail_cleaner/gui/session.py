@@ -2,14 +2,13 @@
 import queue
 import threading
 import time
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.plan import Plan, build_plan
-from gmail_cleaner.cmd.rules import RuleError, label_of
+from gmail_cleaner.cmd.rules import RuleError, label_of, rule_counts
 from gmail_cleaner.cmd.store import CleanerStore
 
 
@@ -79,16 +78,6 @@ class Loader:
                 emit(exc)
 
 
-def _rules_by_sender(rules) -> dict[str, int]:
-    """
-    How many rules name each address in a "from" filter, "is not" ones included.
-    Domain filters don't count.
-    """
-    return Counter(address for rule in rules
-                   for address in {a for match in (rule.match, *rule.unless)
-                                   for a in match.get("from", ())})
-
-
 def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None,
                   on_senders: Callable[[Snapshot], None] | None = None,
                   show_trashed: bool = False) -> Snapshot:
@@ -121,6 +110,7 @@ def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None,
         return Snapshot(senders, planned, plan, order,
                         gmail_labels=gmail_labels, labels=labels, at=at,
                         hidden=hidden,
-                        rules_by_sender=_rules_by_sender(r.rule for r in plan.results))
+                        rules_by_sender=rule_counts((r.rule for r in plan.results),
+                                                    (s["from_addr"] for s in senders)))
     finally:
         conn.close()

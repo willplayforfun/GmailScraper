@@ -8,8 +8,10 @@ import customtkinter as ctk
 from common import theme
 from gmail_cleaner import formats
 from gmail_cleaner.cmd import mail
+from gmail_cleaner.cmd.rules import uses_sender
 
 from .rule_menu import RuleMenu
+from .tag_entry import TagEntry
 from .widgets import Table, TextPane, mark_rules, popup_menu, style_menu
 
 if TYPE_CHECKING:
@@ -29,9 +31,14 @@ class PlanView(ctk.CTkFrame):
 
         left = ctk.CTkFrame(self, fg_color="transparent")
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        self.filter = TagEntry(left, width=240, placeholder="Filter by sender or domain",
+                               on_change=self._filter_changed, paste_list=True)
+        self.filter.pack(fill="x", pady=(0, 6))
         self.rules = Table(left, [("rule", "Rule", 170, "w"), ("changes", "Changes", 75, "e")],
                            on_select=self._rule_selected, sortable=False, selectmode="extended")
         self.rules.pack(fill="both", expand=True)
+        # for the top row, which sums up the rules rather than being one
+        self.rules.tree.tag_configure("summary", font=app._table_italic)
         self.rule_info = TextPane(left, height=190)
         self.rule_info.pack(fill="x", pady=6)
         self.rule_menu = RuleMenu(self, app, self._selected_results, self._show_all)
@@ -75,18 +82,53 @@ class PlanView(ctk.CTkFrame):
         self.messages.set_loading(loading)
 
     def mark_updating(self) -> None:
-        mark_rules(self.rules, self.app.updating_rules)
+        names = self.app.updating_rules
+        if self.filter.values:   # don't add rows the filter may be hiding
+            present = set(self.rules.iids())
+            names = {n for n in names if "r:" + n in present}
+        mark_rules(self.rules, names)
+
+    def set_filter(self, terms) -> None:
+        """List only the rules for these senders or domains."""
+        self.filter.set_values(terms)
+
+    def _filter_changed(self) -> None:
+        self._current, self._limit = (_ALL,) if not self.filter.values else self._current, _PAGE
+        self.refresh()
+
+    def _suggestions(self) -> list[str]:
+        """Every sender address, then every domain they are at."""
+        senders = self.app.snapshot.senders if self.app.snapshot else []
+        addresses = sorted({r["from_addr"].casefold() for r in senders if r["from_addr"]})
+        return addresses + sorted({a.rpartition("@")[2] for a in addresses if "@" in a})
+
+    def _listed_results(self) -> list:
+        """The plan's results for the rules the filter lets through."""
+        terms = self.filter.values
+        return [r for r in self.plan.results
+                if not terms or any(uses_sender(r.rule, t) for t in terms)]
+
+    def _listed_changes(self):
+        """What the top row of the rules list stands for."""
+        if not self.filter.values:
+            return self.plan.changes
+        return set().union(*(r.changes for r in self._listed_results()))
 
     def refresh(self) -> None:
+        self.filter.suggestions = self._suggestions()
         plan = self.plan
         if plan is None:
             self.rules.set_rows([])
         else:
-            rows = [(_ALL, ("All changes", f"{len(plan.changes):,}"), ())]
+            filtered = bool(self.filter.values)
+            title = "All listed rules" if filtered else "All changes"
+            rows = [(_ALL, (title, f"{len(self._listed_changes()):,}"), ())]
             rows += [("r:" + r.rule.name, (r.rule.name, f"{len(r.changes):,}"), ())
-                     for r in plan.results]
-            rows += [(_EXCLUDED, ("Excluded by you", f"{len(plan.excluded):,}"), ())]
+                     for r in self._listed_results()]
+            if not filtered:
+                rows.append((_EXCLUDED, ("Excluded by you", f"{len(plan.excluded):,}"), ()))
             self.rules.set_rows(rows)
+            self.rules.tree.item(_ALL, tags=("summary",))
             self.mark_updating()
             present = set(self.rules.iids())
             self._current = tuple(i for i in self._current if i in present) or (_ALL,)
@@ -124,7 +166,7 @@ class PlanView(ctk.CTkFrame):
             return []
         results = self._selected_results()
         if _ALL in self._current:
-            ids = plan.changes
+            ids = self._listed_changes()
         elif results:
             # trashed is only filled in when the setting to show it is on
             ids = set().union(*(r.changes + r.trashed for r in results))

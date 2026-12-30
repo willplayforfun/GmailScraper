@@ -160,6 +160,11 @@ class App(ctk.CTk):
 
         self._loader.request(work)
 
+    def show_rules(self, senders) -> None:
+        """Switch to the Rules tab, listing only the rules for these senders."""
+        self.tabs.set("Rules")
+        self.plan_view.set_filter(senders)
+
     def rule_senders(self, match: dict) -> set[str]:
         """The senders a rule's match names, by address or domain."""
         def listed(key):

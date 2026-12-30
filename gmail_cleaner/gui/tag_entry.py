@@ -80,6 +80,13 @@ class TagEntry(ctk.CTkFrame):
         """Text typed and not yet entered."""
         return self.entry.get()
 
+    def set_values(self, values) -> None:
+        """Replace the chips, dropping anything half typed."""
+        self.values = list(dict.fromkeys(values))
+        self.entry.delete(0, "end")
+        self.close_list()
+        self._changed()
+
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled
         self.entry.configure(state="normal" if enabled else "disabled")

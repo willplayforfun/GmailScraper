@@ -57,6 +57,7 @@ def style_tables(root) -> None:
     family = tkfont.nametofont("TkDefaultFont").actual("family")
     body = tkfont.Font(root=root, family=family, size=10)
     root._table_font = body  # Tk drops fonts that aren't referenced
+    root._table_italic = tkfont.Font(root=root, family=family, size=10, slant="italic")
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure("Treeview", background=back, fieldbackground=back, foreground=fore,
@@ -122,6 +123,8 @@ class Table(ctk.CTkFrame):
         self.tree.pack(side="left", fill="both", expand=True)
         if on_select:
             self.tree.bind("<<TreeviewSelect>>", lambda _e: on_select())
+        if selectmode == "extended":
+            self._bind_range_selection()
         self._spinner = Spinner(self, TABLE_BACK)
         self.page_size, self.on_page = page_size, on_page
         self.page = 0
@@ -136,6 +139,56 @@ class Table(ctk.CTkFrame):
         if not self.page_size:
             return 1
         return max(1, -(-len(self._order) // self.page_size))
+
+    def _bind_range_selection(self) -> None:
+        """
+        Shift+arrows or Shift+click select from where the selection started;
+        Ctrl+arrows add rows to it. Tk itself only does Ctrl+click.
+        """
+        self._anchor: str | None = None   # None: the focused row
+        for key, step in (("Up", -1), ("Down", 1)):
+            self.tree.bind(f"<{key}>", lambda _e: setattr(self, "_anchor", None))
+            self.tree.bind(f"<Shift-{key}>", lambda _e, s=step: self._key_select(s, extend=True))
+            self.tree.bind(f"<Control-{key}>", lambda _e, s=step: self._key_select(s, extend=False))
+        self.tree.bind("<Button-1>", self._clicked)
+        self.tree.bind("<Control-Button-1>", self._clicked)
+        self.tree.bind("<Shift-Button-1>", self._shift_clicked)
+
+    def _clicked(self, event) -> None:
+        self._anchor = self.tree.identify_row(event.y) or None
+
+    def _shift_clicked(self, event):
+        row = self.tree.identify_row(event.y)
+        if not row:
+            return None   # a heading: leave it to Tk
+        self.tree.focus_set()
+        self._select_to(row)
+        return "break"
+
+    def _key_select(self, step: int, extend: bool) -> str:
+        rows = self.tree.get_children()
+        focused = self.tree.focus()
+        if focused in rows:
+            index = rows.index(focused) + step
+            if 0 <= index < len(rows):
+                if extend:
+                    self._select_to(rows[index])
+                else:
+                    # the row being left too, if the focus got there without selecting it
+                    self.tree.selection_add(focused, rows[index])
+                    self.tree.focus(rows[index])
+                    self._anchor = None
+                self.tree.see(rows[index])
+        return "break"
+
+    def _select_to(self, row: str) -> None:
+        rows = self.tree.get_children()
+        if self._anchor not in rows:
+            focused = self.tree.focus()
+            self._anchor = focused if focused in rows else row
+        start, end = sorted((rows.index(self._anchor), rows.index(row)))
+        self.tree.selection_set(rows[start:end + 1])
+        self.tree.focus(row)
 
     def set_loading(self, loading: bool) -> None:
         self._spinner.start() if loading else self._spinner.stop()

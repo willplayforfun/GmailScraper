@@ -12,7 +12,7 @@ from gmail_cleaner.cmd import mail
 from gmail_cleaner.cmd.plan import build_plan
 from gmail_cleaner.cmd.rule_form import (Condition, RuleForm, from_form, sender_form,
                                          suggested_name, to_form)
-from gmail_cleaner.cmd.rules import RuleError, parse_rule
+from gmail_cleaner.cmd.rules import RuleError, parse_rule, rule_counts, uses_sender
 from gmail_cleaner.cmd.store import CleanerStore
 from gmail_cleaner.gui.session import Loader, load_snapshot
 from gmail_cleaner.gui.tag_entry import split_pasted
@@ -359,12 +359,30 @@ def test_trashed_mail_is_left_out_unless_asked_for(db_path, tmp_path):
     assert count(shown) == count(hidden) + 1
 
 
-def test_rules_counted_by_sender_address(db_path, tmp_path):
+def test_rules_counted_by_sender(db_path, tmp_path):
     store = CleanerStore(tmp_path / "data")
     for match, unless in (
             ({"from": ["Deals@Shop.com", "deals@shop.com"]}, []),
             ({"subject_contains": "sale"}, [{"from": "deals@shop.com"}]),
-            ({"from_domain": "shop.com"}, [])):
+            ({"from_domain": "shop.com", "from": "deals@shop.com"}, [])):
         store.add_rule({"name": "r", "match": match, "unless": unless, "actions": ["trash"]})
     snapshot = load_snapshot(db_path, store)
-    assert snapshot.rules_by_sender == {"deals@shop.com": 2}
+    assert snapshot.rules_by_sender == {"deals@shop.com": 3, "a@mail.shop.com": 1}
+
+
+@pytest.mark.parametrize("term, expected", [
+    ("Deals@Shop.com", ["address", "domain"]),
+    ("a@mail.shop.com", ["domain", "subdomain"]),
+    ("shop.com", ["address", "domain", "subdomain"]),
+    ("@mail.shop.com", ["domain", "subdomain"]),
+    ("a@notshop.com", []),
+    ("hop.com", []),
+])
+def test_rules_for_a_sender_or_domain(term, expected):
+    rules = [rule("address", **{"from": "deals@shop.com"}),
+             rule("domain", from_domain="shop.com"),
+             rule("subdomain", subject_contains="x", unless=[{"from_domain": "mail.shop.com"}]),
+             rule("other", subject_contains="shop.com")]
+    assert [r.name for r in rules if uses_sender(r, term)] == expected
+    if "@" in term.lstrip("@"):   # the Rules column and the filter must agree
+        assert rule_counts(rules, [term]).get(term.casefold(), 0) == len(expected)
