@@ -8,6 +8,7 @@ from pathlib import Path
 
 import customtkinter as ctk
 
+from common import theme
 from common.auth import has_usable_token
 from common.dpi import apply_scaling_before_root, apply_tk_scaling, scale_arg
 from common.settings import settings_dir
@@ -42,6 +43,8 @@ class App(ctk.CTk):
         self.geometry("700x620")
         self.minsize(620, 520)
         self._set_icon()
+        theme.bind_select_all(self)
+        theme.bind_paste_over(self)
 
         ctk.set_appearance_mode("system")
         ctk.set_default_color_theme("blue")

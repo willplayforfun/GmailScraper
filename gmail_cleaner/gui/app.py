@@ -39,6 +39,8 @@ class App(ctk.CTk):
         ctk.set_appearance_mode("system")
         ctk.set_default_color_theme("blue")
         style_tables(self)
+        theme.bind_select_all(self)
+        theme.bind_paste_over(self)
 
         self.settings = CleanerSettings.load()
         if data_dir:
