@@ -46,8 +46,12 @@ def start_apply(app: "App", scope: apply.Scope) -> None:
                       lambda service, call: apply.run(service, proposal, store, call),
                       lambda outcome: _report(app, outcome, undo=False, rules=proposal.rules))
 
+    protect_sent = app.settings.protect_sent
+    protect_chat = app.settings.protect_chat
     panel.run("Preparing",
-              lambda service, call: apply.prepare(service, db_path, store, scope, call, now=at),
+              lambda service, call: apply.prepare(service, db_path, store, scope, call, now=at,
+                                                  protect_sent=protect_sent,
+                                                  protect_chat=protect_chat),
               prepared)
 
 

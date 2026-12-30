@@ -172,9 +172,12 @@ class App(ctk.CTk):
             self.apply_view.mark_updating()
 
         show_trashed = not self.settings.ignore_trashed
+        protect_sent = self.settings.protect_sent
+        protect_chat = self.settings.protect_chat
 
         def work(emit):
-            return load_snapshot(db_path, store, at, on_senders=emit, show_trashed=show_trashed)
+            return load_snapshot(db_path, store, at, on_senders=emit, show_trashed=show_trashed,
+                                 protect_sent=protect_sent, protect_chat=protect_chat)
 
         self._loader.request(work)
 

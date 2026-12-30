@@ -67,8 +67,13 @@ without regard to case.
 
 ## Always left alone
 
-Sent, drafts, chats, any thread you wrote in, and messages you excluded in
-the app. Mail already in Trash or Spam is never changed,
+Drafts, and messages you excluded in the app. These are also left alone unless you
+untick their box in settings:
+
+- **Protect sent emails and threads you wrote in**
+- **Protect chats**. A chat you wrote in is still covered by the box above.
+
+Mail already in Trash or Spam is never changed,
 and is left out of lists and counts. Untick **Ignore trashed emails** in
 settings to include mail in Trash.
 

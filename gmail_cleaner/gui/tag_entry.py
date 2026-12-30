@@ -36,6 +36,7 @@ class TagEntry(ctk.CTkFrame):
         self.suggestions = list(suggestions)
         self.allow_new, self.on_change, self._width = allow_new, on_change, width
         self._enabled = True
+        self._all_selected = False   # by Ctrl+A: every chip
         self._placeholder = placeholder
         # chips and the borderless entry share rows inside the bordered box
         self.entry = ctk.CTkEntry(self, border_width=0, height=22, fg_color="transparent")
@@ -52,7 +53,14 @@ class TagEntry(ctk.CTkFrame):
                 widget.bind(theme.RIGHT_CLICK, self._show_menu)
 
         self.entry.bind("<KeyRelease>", self._typed)
-        self.entry.bind("<Button-1>", lambda _e: self.after(10, self._suggest))
+        self.entry.bind("<Button-1>", lambda _e: (self._select_chips(False),
+                                                  self.after(10, self._suggest))[0])
+        self.entry.bind("<KeyPress>", self._pressed)
+        for key in ("<Control-a>", "<Control-A>"):
+            self.entry.bind(key, self._select_all)
+        for key in ("<Control-c>", "<Control-C>"):
+            self.entry.bind(key, self._copy_all)
+        self.entry.bind("<Delete>", self._delete)
         self.entry.bind("<Return>", lambda _e: (self._accept(), "break")[1])
         self.entry.bind("<Down>", lambda _e: self._move(1))
         self.entry.bind("<Up>", lambda _e: self._move(-1))
@@ -60,6 +68,7 @@ class TagEntry(ctk.CTkFrame):
         self.entry.bind("<BackSpace>", self._backspace)
         # late enough for a click on the list to land first
         self.entry.bind("<FocusOut>", lambda _e: self.after(150, self.close_list))
+        self.entry.bind("<FocusOut>", lambda _e: self._select_chips(False), add="+")
         self.bind("<Destroy>", lambda _e: self.close_list())
         self._draw_chips()
 
@@ -149,6 +158,7 @@ class TagEntry(ctk.CTkFrame):
         self._changed()
 
     def _changed(self) -> None:
+        self._all_selected = False
         self._draw_chips()
         if self.on_change:
             self.on_change()
@@ -180,8 +190,9 @@ class TagEntry(ctk.CTkFrame):
             used += needed
             chip = ctk.CTkButton(
                 self, text=f"{text}  ×", font=font, width=20, height=22, corner_radius=11,
-                fg_color=("gray80", "gray30"), hover_color=("gray70", "gray40"),
-                text_color=theme.TEXT, state="normal" if self._enabled else "disabled",
+                fg_color=theme.SELECTED if self._all_selected else ("gray80", "gray30"),
+                hover_color=("gray70", "gray40"),
+                text_color="#ffffff" if self._all_selected else theme.TEXT, state="normal" if self._enabled else "disabled",
                 command=lambda v=value: self._remove(v))
             chip.pack(in_=row, side="left", padx=(0, 4))
             chip.lift()
@@ -201,7 +212,8 @@ class TagEntry(ctk.CTkFrame):
         return [s for s in self.suggestions if wanted in s.casefold() and s not in self.values]
 
     def _typed(self, event) -> None:
-        if event.keysym in ("Return", "Escape", "Up", "Down", "Tab", "Shift_L", "Shift_R"):
+        if event.keysym in ("Return", "Escape", "Up", "Down", "Tab", "Shift_L", "Shift_R",
+                            "Control_L", "Control_R") or self._all_selected:
             return
         if self.entry.get().endswith(","):
             self._accept()
@@ -282,12 +294,55 @@ class TagEntry(ctk.CTkFrame):
         elif typed and self._matches():
             self._add(self._matches()[0])
 
+    # ── selecting every chip ──────────────────────────────────────────────────
+
+    def _select_chips(self, selected: bool) -> None:
+        if selected != self._all_selected and self.winfo_exists():
+            self._all_selected = selected
+            self._draw_chips()
+
+    def _select_all(self, _event):
+        """Ctrl+A: the typed text if there is any, else every chip."""
+        if not self._enabled:
+            return None
+        if self.entry.get():
+            self.entry.select_range(0, "end")
+            self.entry.icursor("end")
+        elif self.values:
+            self.close_list()
+            self._select_chips(True)
+        return "break"
+
+    def _copy_all(self, _event):
+        if not self._all_selected:
+            return None          # copy the selected text as usual
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(self.values))
+        return "break"
+
+    def _pressed(self, event) -> None:
+        """Typing drops the selection of the chips."""
+        if not event.keysym.startswith(("Control", "Shift", "Alt", "Super", "Meta")):
+            self._select_chips(False)
+
+    def _delete(self, _event):
+        if not self._all_selected:
+            return None
+        self.set_values([])
+        return "break"
+
     def _escape(self, _event):
+        if self._all_selected:
+            self._select_chips(False)
+            return "break"
         if self._list is None:
             return None          # let the window have it
         self.close_list()
         return "break"
 
     def _backspace(self, _event) -> None:
+        if self._all_selected:
+            self.set_values([])
+            return
         if not self.entry.get() and self.values and self._enabled:
             self._remove(self.values[-1])

@@ -238,7 +238,8 @@ class MessageState:
     trashed: bool = False
 
 
-def load_states(conn) -> dict[str, MessageState]:
+def load_states(conn, protect_sent: bool = True,
+                protect_chat: bool = True) -> dict[str, MessageState]:
     states = {
         r["id"]: MessageState(r["from_addr"] or "", r["size_estimate"] or 0,
                               bool(r["is_inbox"]), bool(r["is_unread"]), frozenset())
@@ -261,12 +262,15 @@ def load_states(conn) -> dict[str, MessageState]:
             if mid in states and states[mid].protected is None:
                 states[mid].protected = reason
 
-    for label, reason in (("SENT", "sent by you"), ("DRAFT", "draft"), ("CHAT", "chat")):
-        protect(reason, f"SELECT message_id FROM message_labels WHERE label_id = '{label}'")
-    protect("in a thread you wrote in",
-            "SELECT id FROM mail WHERE thread_id IN ("
-            "SELECT t.thread_id FROM mail t JOIN message_labels s ON s.message_id = t.id "
-            "WHERE s.label_id = 'SENT')")
+    protect("draft", "SELECT message_id FROM message_labels WHERE label_id = 'DRAFT'")
+    if protect_chat:
+        protect("chat", "SELECT message_id FROM message_labels WHERE label_id = 'CHAT'")
+    if protect_sent:
+        protect("sent by you", "SELECT message_id FROM message_labels WHERE label_id = 'SENT'")
+        protect("in a thread you wrote in",
+                "SELECT id FROM mail WHERE thread_id IN ("
+                "SELECT t.thread_id FROM mail t JOIN message_labels s ON s.message_id = t.id "
+                "WHERE s.label_id = 'SENT')")
     return states
 
 

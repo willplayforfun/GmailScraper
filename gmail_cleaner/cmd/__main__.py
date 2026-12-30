@@ -27,9 +27,11 @@ def _senders(conn, args, show_trashed: bool) -> None:
               f"{formats.date(r['newest']) or '-':<10}  {r['from_addr']}")
 
 
-def _preview(conn, store: CleanerStore, args, show_trashed: bool) -> None:
+def _preview(conn, store: CleanerStore, args, show_trashed: bool,
+             protect_sent: bool, protect_chat: bool) -> None:
     plan = build_plan(conn, store.load_rules(), store.load_exclusions(),
-                      show_trashed=show_trashed)
+                      show_trashed=show_trashed, protect_sent=protect_sent,
+                      protect_chat=protect_chat)
     if not plan.results:
         print(f"No rules in {store.rules_dir}")
         return
@@ -96,7 +98,9 @@ def _apply(store: CleanerStore, settings, args) -> None:
     db_path = settings.db_path()
     service = gmail.connect(settings.config_dir())
     scope = apply.Scope(rules=tuple(args.rule or ()), limit=args.limit)
-    proposal = apply.prepare(service, db_path, store, scope, _caller())
+    proposal = apply.prepare(service, db_path, store, scope, _caller(),
+                             protect_sent=settings.protect_sent,
+                             protect_chat=settings.protect_chat)
     signal.signal(signal.SIGINT, signal.default_int_handler)
     if not proposal.items:
         print("There is nothing to change.")
@@ -190,7 +194,8 @@ def main(argv: list[str] | None = None) -> None:
             if args.command == "senders":
                 _senders(conn, args, not settings.ignore_trashed)
             else:
-                _preview(conn, store, args, not settings.ignore_trashed)
+                _preview(conn, store, args, not settings.ignore_trashed,
+                         settings.protect_sent, settings.protect_chat)
         finally:
             conn.close()
     except (OSError, RuleError, gmail.ApplyError) as exc:

@@ -58,10 +58,11 @@ def rule(name="r", actions=("trash",), unless=(), **match):
                        "actions": list(actions)}, Path("t.json"), "t")
 
 
-def plan_for(db_path, *rules, excluded=()):
+def plan_for(db_path, *rules, excluded=(), protect_sent=True, protect_chat=True):
     conn = mail.open_mail(db_path, db_path.parent / "index.sqlite")
     try:
-        return build_plan(conn, list(rules), set(excluded), now=NOW)
+        return build_plan(conn, list(rules), set(excluded), now=NOW,
+                          protect_sent=protect_sent, protect_chat=protect_chat)
     finally:
         conn.close()
 
@@ -70,6 +71,24 @@ def test_protections_and_domain_matching(db_path):
     plan = plan_for(db_path, rule(from_domain="shop.com", older_than_days=30))
     assert set(plan.changes) == {"old", "order", "starred", "sub"}
     assert plan.results[0].protected == 1  # thread I replied in
+
+
+def test_sent_mail_and_its_threads_can_be_unprotected(db_path):
+    rules = (rule(from_domain="shop.com"), rule(name="mine", **{"from": "me@example.com"}))
+    assert not {"thread", "reply"} & set(plan_for(db_path, *rules).changes)
+    plan = plan_for(db_path, *rules, protect_sent=False)
+    assert {"thread", "reply"} <= set(plan.changes)
+    assert [r.protected for r in plan.results] == [0, 0]
+
+
+def test_chats_can_be_unprotected(db_path):
+    conn = open_db(str(db_path))
+    add(conn, "chat", "friend@example.com", labels=["CHAT"])
+    conn.commit()
+    conn.close()
+    chats = rule(**{"from": "friend@example.com"})
+    assert not plan_for(db_path, chats).changes
+    assert set(plan_for(db_path, chats, protect_chat=False).changes) == {"chat"}
 
 
 def test_unless_keep_and_exclusions(db_path):

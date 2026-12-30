@@ -143,10 +143,12 @@ def exclusive(store: CleanerStore):
         conn.close()
 
 
-def _plan(db_path: Path, store: CleanerStore, now: float | None = None) -> Plan:
+def _plan(db_path: Path, store: CleanerStore, now: float | None = None,
+          protect_sent: bool = True, protect_chat: bool = True) -> Plan:
     conn = mail.open_mail(db_path, store.index_path, state_path=store.state_path)
     try:
-        return build_plan(conn, store.load_rules(), store.load_exclusions(), now=now)
+        return build_plan(conn, store.load_rules(), store.load_exclusions(), now=now,
+                          protect_sent=protect_sent, protect_chat=protect_chat)
     finally:
         conn.close()
 
@@ -184,11 +186,12 @@ def undo_confirmation(store: CleanerStore, apply_id: int) -> str:
 
 
 def prepare(service, db_path: Path, store: CleanerStore, scope: Scope, call: Caller,
-            now: float | None = None) -> Proposal:
+            now: float | None = None,
+            protect_sent: bool = True, protect_chat: bool = True) -> Proposal:
     """Read labels from Gmail, plan with them, and work out each message's change."""
     with exclusive(store):
         account = account_of(service, call)
-        plan = _plan(db_path, store, now)
+        plan = _plan(db_path, store, now, protect_sent, protect_chat)
         changes = scope.select(plan)
         existing = {l["name"].casefold(): l["id"] for l in list_labels(service, call)
                     if l["type"].lower() == "user"}

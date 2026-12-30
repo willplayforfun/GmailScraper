@@ -29,9 +29,13 @@ class PlanView(ctk.CTkFrame):
         self.grid_columnconfigure(1, weight=5, uniform="plan")
         self.grid_rowconfigure(1, weight=1)
 
-        self.filter = TagEntry(self, width=240, placeholder="Filter by sender or domain",
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.filter = TagEntry(top, width=240, placeholder="Filter by sender or domain",
                                on_change=self._filter_changed, paste_list=True)
-        self.filter.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        ctk.CTkButton(top, text="Clear", width=70, command=lambda: self.filter.set_values([]),
+                      **theme.QUIET).pack(side="right", anchor="n", padx=(6, 0))
+        self.filter.pack(side="left", fill="x", expand=True)
         self.filter.follow_width()
 
         left = ctk.CTkFrame(self, fg_color="transparent")
@@ -54,6 +58,8 @@ class PlanView(ctk.CTkFrame):
                                            command=self.delete_selected_rules)
         self.delete_button.pack(side="left")
         self.rules.tree.bind("<Double-1>", self._double_clicked)
+        for key in ("<Control-a>", "<Control-A>"):
+            self.rules.tree.bind(key, lambda _e: self._select_all_rules())
         self.rules.tree.bind("<Return>", lambda _e: self.rule_menu.edit())
         self.rules.tree.bind(theme.RIGHT_CLICK, self._show_menu)
 
@@ -269,6 +275,12 @@ class PlanView(ctk.CTkFrame):
         if change:
             head += f"Rules: {', '.join(change.rules)}\n"
         self.preview.show(head + "\n" + (m["body_text"] or m["snippet"] or "")[:4000])
+
+    def _select_all_rules(self) -> str:
+        """Every rule listed, without the rows that aren't rules."""
+        if rows := [i for i in self.rules.iids() if i.startswith("r:")]:
+            self.rules.tree.selection_set(rows)
+        return "break"
 
     def select_all(self) -> None:
         self.messages.tree.selection_set(self.messages.tree.get_children())

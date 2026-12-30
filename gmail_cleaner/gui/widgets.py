@@ -158,9 +158,16 @@ class Table(ctk.CTkFrame):
             self.tree.bind(f"<{key}>", lambda _e: setattr(self, "_anchor", None))
             self.tree.bind(f"<Shift-{key}>", lambda _e, s=step: self._key_select(s, extend=True))
             self.tree.bind(f"<Control-{key}>", lambda _e, s=step: self._key_select(s, extend=False))
+        for key in ("<Control-a>", "<Control-A>"):
+            self.tree.bind(key, lambda _e: self._select_all())
         self.tree.bind("<Button-1>", self._clicked)
         self.tree.bind("<Control-Button-1>", self._clicked)
         self.tree.bind("<Shift-Button-1>", self._shift_clicked)
+
+    def _select_all(self) -> str:
+        """Every row on screen: just this page, if the table is paged."""
+        self.tree.selection_set(self.tree.get_children())
+        return "break"
 
     def _clicked(self, event) -> None:
         self._anchor = self.tree.identify_row(event.y) or None

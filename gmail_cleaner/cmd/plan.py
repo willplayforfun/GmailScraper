@@ -71,9 +71,10 @@ def _needed(action: str, state: mail.MessageState) -> bool:
 
 
 def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = None,
-               show_trashed: bool = False) -> Plan:
+               show_trashed: bool = False, protect_sent: bool = True,
+               protect_chat: bool = True) -> Plan:
     now = time.time() if now is None else now
-    states = mail.load_states(conn)
+    states = mail.load_states(conn, protect_sent, protect_chat)
     results = [RuleResult(rule, matched=mail.matching_ids(conn, rule, now, show_trashed))
                for rule in rules]
 

@@ -80,7 +80,8 @@ class Loader:
 
 def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None,
                   on_senders: Callable[[Snapshot], None] | None = None,
-                  show_trashed: bool = False) -> Snapshot:
+                  show_trashed: bool = False, protect_sent: bool = True,
+                  protect_chat: bool = True) -> Snapshot:
     """on_senders is given a partial snapshot as soon as the senders are known."""
     at = time.time() if at is None else at
     conn = mail.open_mail(db_path, store.index_path, state_path=store.state_path)
@@ -95,7 +96,8 @@ def load_snapshot(db_path: Path, store: CleanerStore, at: float | None = None,
         order = {mid: i for i, mid in enumerate(mail.newest_ids(conn))}
         try:
             plan = build_plan(conn, store.load_rules(), store.load_exclusions(), now=at,
-                              show_trashed=show_trashed)
+                              show_trashed=show_trashed, protect_sent=protect_sent,
+                              protect_chat=protect_chat)
         except (RuleError, OSError) as exc:
             # A bad rules or exclusions file: keep senders browsable, show no plan
             return Snapshot(senders, {}, None, order, f"No plan: {exc}",

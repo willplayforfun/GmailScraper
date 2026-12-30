@@ -16,6 +16,7 @@ class CleanerSettingsDialog(SettingsDialog):
         self.app = app
         self._rules_changed = False
         self._trashed_changed = False
+        self._protection_changed = False
         super().__init__(app, app.settings)
         self.transient(app)
 
@@ -32,6 +33,14 @@ class CleanerSettingsDialog(SettingsDialog):
         self._trashed_var = self.track(ctk.BooleanVar(value=self.settings.ignore_trashed))
         ctk.CTkCheckBox(self, text="Ignore trashed emails",
                         variable=self._trashed_var, checkbox_width=18,
+                        checkbox_height=18).pack(anchor="w", padx=20, pady=(10, 0))
+        self._sent_var = self.track(ctk.BooleanVar(value=self.settings.protect_sent))
+        ctk.CTkCheckBox(self, text="Protect sent emails and threads you wrote in",
+                        variable=self._sent_var, checkbox_width=18,
+                        checkbox_height=18).pack(anchor="w", padx=20, pady=(10, 0))
+        self._chat_var = self.track(ctk.BooleanVar(value=self.settings.protect_chat))
+        ctk.CTkCheckBox(self, text="Protect chats",
+                        variable=self._chat_var, checkbox_width=18,
                         checkbox_height=18).pack(anchor="w", padx=20, pady=(10, 0))
 
     def _default_rules_dir(self) -> Path:
@@ -56,9 +65,13 @@ class CleanerSettingsDialog(SettingsDialog):
         self.settings.add_starred_filter = self._starred_var.get()
         self._trashed_changed = self._trashed_var.get() != self.settings.ignore_trashed
         self.settings.ignore_trashed = self._trashed_var.get()
+        protection = (self._sent_var.get(), self._chat_var.get())
+        self._protection_changed = protection != (self.settings.protect_sent,
+                                                  self.settings.protect_chat)
+        self.settings.protect_sent, self.settings.protect_chat = protection
 
     def saved(self, data_dir_changed: bool) -> None:
         if data_dir_changed or self._rules_changed:
             self.app.directories_changed()
-        elif self._trashed_changed:
+        elif self._trashed_changed or self._protection_changed:
             self.app.reload()
