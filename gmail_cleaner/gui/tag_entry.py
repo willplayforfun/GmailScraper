@@ -9,7 +9,7 @@ from gmail_cleaner.cmd.rules import RuleError
 
 from .widgets import popup_menu, style_menu
 
-_SUGGESTIONS = 8
+_ROWS = 8          # suggestions shown at once; the list scrolls to the rest
 
 
 def split_pasted(text: str) -> list[str]:
@@ -42,6 +42,7 @@ class TagEntry(ctk.CTkFrame):
         self._chips: list = []
         self._rows: list = []
         self._list: tk.Listbox | None = None
+        self._popup: tk.Frame | None = None   # holds the list and its scrollbar
         self._menu: tk.Menu | None = None
         if paste_list:
             self._menu = tk.Menu(self, tearoff=False)
@@ -180,13 +181,7 @@ class TagEntry(ctk.CTkFrame):
 
     def _matches(self) -> list[str]:
         wanted = self.entry.get().strip().casefold()
-        found = []
-        for s in self.suggestions:
-            if wanted in s.casefold() and s not in self.values:
-                found.append(s)
-                if len(found) == _SUGGESTIONS:
-                    break
-        return found
+        return [s for s in self.suggestions if wanted in s.casefold() and s not in self.values]
 
     def _typed(self, event) -> None:
         if event.keysym in ("Return", "Escape", "Up", "Down", "Tab", "Shift_L", "Shift_R"):
@@ -203,32 +198,49 @@ class TagEntry(ctk.CTkFrame):
             return
         window = self.winfo_toplevel()
         if self._list is None:
-            dark = ctk.get_appearance_mode() == "Dark"
-            self._list = tk.Listbox(
-                window, takefocus=0, activestyle="none", exportselection=False,
-                background="#343638" if dark else "#ffffff",
-                foreground="#e6e6e6" if dark else "#1a1a1a",
-                selectbackground=theme.SELECTED, selectforeground="#ffffff",
-                borderwidth=1, relief="solid", highlightthickness=0, font=("TkDefaultFont", 10))
-            self._list.bind("<ButtonRelease-1>",
-                            lambda e: self._add(self._list.get(self._list.nearest(e.y))))
+            self._make_list(window)
         self._list.delete(0, "end")
         self._list.insert("end", *matches)
-        self._list.configure(height=len(matches))
+        self._list.configure(height=min(len(matches), _ROWS))
+        if len(matches) > _ROWS:
+            self._scrollbar.pack(side="right", fill="y", before=self._list)
+        else:
+            self._scrollbar.pack_forget()
         window.update_idletasks()
         x = self.winfo_rootx() - window.winfo_rootx()
         y = self.winfo_rooty() - window.winfo_rooty() + self.winfo_height()
-        height = self._list.winfo_reqheight()
+        height = self._popup.winfo_reqheight()
         if y + height > window.winfo_height():   # no room below: open upwards
             y -= height + self.winfo_height()
-        self._list.place(x=x, y=y, width=self.winfo_width())
-        self._list.lift()
+        self._popup.place(x=x, y=y, width=self.winfo_width())
+        self._popup.lift()
+
+    def _make_list(self, window) -> None:
+        dark = ctk.get_appearance_mode() == "Dark"
+        self._popup = tk.Frame(window, borderwidth=1, relief="solid")
+        self._list = tk.Listbox(
+            self._popup, takefocus=0, activestyle="none", exportselection=False,
+            background="#343638" if dark else "#ffffff",
+            foreground="#e6e6e6" if dark else "#1a1a1a",
+            selectbackground=theme.SELECTED, selectforeground="#ffffff",
+            borderwidth=0, highlightthickness=0, font=("TkDefaultFont", 10))
+        self._scrollbar = tk.Scrollbar(self._popup, takefocus=0, command=self._list.yview)
+        self._list.configure(yscrollcommand=self._scrollbar.set)
+        self._list.pack(side="left", fill="both", expand=True)
+        self._list.bind("<ButtonRelease-1>",
+                        lambda e: self._add(self._list.get(self._list.nearest(e.y))))
+        # "break": the wheel scrolls only this list, not the window behind it
+        for event, step in (("<Button-4>", -3), ("<Button-5>", 3)):
+            self._list.bind(event, lambda _e, s=step: (self._list.yview_scroll(s, "units"), "break")[1])
+        self._list.bind("<MouseWheel>",
+                        lambda e: (self._list.yview_scroll(-3 if e.delta > 0 else 3, "units"),
+                                   "break")[1])
 
     def close_list(self) -> None:
         if self._list is not None:
-            if self._list.winfo_exists():
-                self._list.destroy()
-            self._list = None
+            if self._popup.winfo_exists():
+                self._popup.destroy()
+            self._list = self._popup = None
 
     def _move(self, step: int) -> str:
         if self._list is None:
@@ -238,6 +250,7 @@ class TagEntry(ctk.CTkFrame):
             index = (chosen[0] + step if chosen else 0) % self._list.size()
             self._list.selection_clear(0, "end")
             self._list.selection_set(index)
+            self._list.see(index)
         return "break"
 
     def _accept(self) -> None:
