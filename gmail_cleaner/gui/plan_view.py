@@ -126,7 +126,8 @@ class PlanView(ctk.CTkFrame):
         if _ALL in self._current:
             ids = plan.changes
         elif results:
-            ids = set().union(*(r.changes for r in results))
+            # trashed is only filled in when the setting to show it is on
+            ids = set().union(*(r.changes + r.trashed for r in results))
         elif _EXCLUDED in self._current:
             ids = plan.excluded
         else:
@@ -159,7 +160,10 @@ class PlanView(ctk.CTkFrame):
                 continue
             r = found[mid]
             change = self.plan.changes.get(mid)
-            action = ", ".join(change.actions) if change else "excluded"
+            if change:
+                action = ", ".join(change.actions)
+            else:
+                action = "in Trash" if self.plan.states[mid].trashed else "excluded"
             values = (formats.date(r["internal_date"]), r["from_addr"] or "",
                       formats.one_line(r["subject"]), action)
             rows.append((mid, values, (r["internal_date"] or 0, values[1],
@@ -191,7 +195,8 @@ class PlanView(ctk.CTkFrame):
         lines += [f"Unless: {_describe(u)}" for u in rule.unless]
         lines.append("")
         lines.append(f"Matched: {len(result.matched):,}")
-        for label, value in (("Protected", result.protected), ("Excluded", result.excluded),
+        for label, value in (("Already in Trash", len(result.trashed)),
+                             ("Protected", result.protected), ("Excluded", result.excluded),
                              ("Kept by a keep rule", result.kept),
                              ("Trashed by another rule", result.overridden),
                              ("Already done", result.unchanged)):

@@ -229,13 +229,15 @@ class Table(ctk.CTkFrame):
         self.page = max(0, min(self.page, self.page_count - 1))
         start = self.page * (self.page_size or 0)
         shown = self._order[start:start + self.page_size] if self.page_size else self._order
-        selected = set(self.tree.selection())
+        selected, focused = set(self.tree.selection()), self.tree.focus()
         self.tree.delete(*self.tree.get_children())
         for iid in shown:
             self.tree.insert("", tk.END, iid=iid, values=self._values[iid])
         keep = [i for i in shown if i in selected]
         if keep:
             self.tree.selection_set(keep)
+        if focused in shown:   # the arrow keys move from this row
+            self.tree.focus(focused)
         if self.on_page:
             self.on_page()
 

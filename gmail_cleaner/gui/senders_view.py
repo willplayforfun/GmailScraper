@@ -44,7 +44,8 @@ class SendersView(ctk.CTkFrame):
             ("sender", "Sender", 250, "w"), ("name", "Name", 160, "w"),
             ("messages", "Messages", 85, "e"), ("size", "Size", 80, "e"),
             ("unread", "Unread", 70, "e"), ("inbox", "In inbox", 75, "e"),
-            ("newest", "Newest", 95, "e"), ("planned", "Planned", 75, "e"),
+            ("newest", "Newest", 95, "e"), ("rules", "Rules", 60, "e"),
+            ("planned", "Planned", 75, "e"),
         ], on_select=self._selection_changed, page_size=_PAGE_SIZE,
            on_page=self._page_changed)
         self.table.pack(fill="both", expand=True)
@@ -57,8 +58,8 @@ class SendersView(ctk.CTkFrame):
         self._icons = []   # per button: (enabled, disabled) image, or None
         grey = disabled_colours(self)
         for text, image, command in (
-                ("Trash", "trash", lambda: self._quick_rule("trash")),
-                ("Archive", "archive", lambda: self._quick_rule("organize", archive=True)),
+                ("Trash", "trash", self.trash_selected),
+                ("Archive", "archive", self.archive_selected),
                 ("Label ▾", "label", self._drop_labels)):
             images = (icon(image), icon(image, grey))
             self._icons.append(images)
@@ -74,8 +75,8 @@ class SendersView(ctk.CTkFrame):
         self.label_menu = tk.Menu(self, tearoff=False)     # under the Label button
         self.menu = tk.Menu(self, tearoff=False)           # right-click
         self.label_submenu = tk.Menu(self.menu, tearoff=False)
-        self.menu.add_command(label="Trash", command=lambda: self._quick_rule("trash"))
-        self.menu.add_command(label="Archive", command=lambda: self._quick_rule("organize", archive=True))
+        self.menu.add_command(label="Trash", command=self.trash_selected)
+        self.menu.add_command(label="Archive", command=self.archive_selected)
         self.menu.add_cascade(label="Label", menu=self.label_submenu)
         self.menu.add_command(label="Advanced…", command=self._advanced_rule)
         self.menu.add_separator()
@@ -93,6 +94,7 @@ class SendersView(ctk.CTkFrame):
         """Say which senders' plans are about to change."""
         for iid, address in self._shown.items():
             if address.casefold() in self.app.updating_senders:
+                self.table.set_cell(iid, "rules", "…")
                 self.table.set_cell(iid, "planned", _UPDATING)
 
     def refresh(self) -> None:
@@ -111,18 +113,20 @@ class SendersView(ctk.CTkFrame):
             planned = snapshot.planned_by_sender.get(address, 0)
             unread = r["unread"] / r["messages"]
             name = formats.one_line(r["from_name"])
+            rules = snapshot.rules_by_sender.get(address.casefold(), 0)
             if address.casefold() in self.app.updating_senders:
-                shown_planned = _UPDATING
+                shown_rules, shown_planned = "…", _UPDATING
             elif snapshot.partial:
-                shown_planned = "…"
+                shown_rules = shown_planned = "…"
             else:
+                shown_rules = f"{rules:,}" if rules else ""
                 shown_planned = f"{planned:,}" if planned else ""
             rows.append((iid, (
                 address or "(no address)", name, f"{r['messages']:,}", formats.size(r["size"]),
                 f"{unread:.0%}", f"{r['inbox']:,}", formats.date(r["newest"]),
-                shown_planned,
+                shown_rules, shown_planned,
             ), (address, name.casefold(), r["messages"], r["size"], unread, r["inbox"],
-                r["newest"] or 0, planned)))
+                r["newest"] or 0, rules, planned)))
         self.table.set_rows(rows)
         self.count.configure(text=f"{len(found):,} senders")
         self._selection_changed()
@@ -153,7 +157,8 @@ class SendersView(ctk.CTkFrame):
             return
         conn = self.app.open_mail()
         try:
-            ids = mail.sender_ids(conn, addresses[0], _SAMPLES)
+            hidden = self.app.snapshot.hidden if self.app.snapshot else set()
+            ids = mail.sender_ids(conn, addresses[0], _SAMPLES, skip=hidden)
             rows = mail.message_rows(conn, ids)
         finally:
             conn.close()
@@ -210,6 +215,12 @@ class SendersView(ctk.CTkFrame):
 
     def _chosen(self) -> list[str]:
         return [a for a in self._addresses() if a]
+
+    def trash_selected(self) -> None:
+        self._quick_rule("trash")
+
+    def archive_selected(self) -> None:
+        self._quick_rule("organize", archive=True)
 
     def _quick_rule(self, kind: str, **action) -> None:
         """A rule with no filters beyond the sender."""

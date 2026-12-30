@@ -11,12 +11,21 @@ import sqlite3
 import tempfile
 import time
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from . import state
 
-# Never part of a plan's candidates: already thrown away
-_GONE = "EXISTS (SELECT 1 FROM message_labels g WHERE g.message_id = m.id AND g.label_id IN ('TRASH','SPAM'))"
+def _labelled(*labels: str) -> str:
+    """Whether message `m` has any of these system labels."""
+    names = ",".join(f"'{label}'" for label in labels)
+    return ("EXISTS (SELECT 1 FROM message_labels g WHERE g.message_id = m.id "
+            f"AND g.label_id IN ({names}))")
+
+
+def _hidden(show_trashed: bool) -> str:
+    """Mail left out of lists and counts. Spam always is."""
+    return _labelled("SPAM") if show_trashed else _labelled("TRASH", "SPAM")
 _DAY_MS = 86_400_000
 
 
@@ -204,7 +213,8 @@ def match_sql(match: dict, now: float) -> tuple[str, list]:
     return " AND ".join(f"({c})" for c in clauses), params
 
 
-def matching_ids(conn, rule, now: float | None = None) -> list[str]:
+def matching_ids(conn, rule, now: float | None = None,
+                 show_trashed: bool = False) -> list[str]:
     now = time.time() if now is None else now
     where, params = match_sql(rule.match, now)
     for unless in rule.unless:
@@ -212,7 +222,7 @@ def matching_ids(conn, rule, now: float | None = None) -> list[str]:
         # COALESCE: a NULL column makes the exception unknown; treat that as "doesn't apply"
         where += f" AND NOT COALESCE(({sql}), 0)"
         params += extra
-    rows = conn.execute(f"SELECT m.id FROM mail m WHERE ({where}) AND NOT {_GONE}", params)
+    rows = conn.execute(f"SELECT m.id FROM mail m WHERE ({where}) AND NOT {_hidden(show_trashed)}", params)
     return [r[0] for r in rows]
 
 
@@ -225,6 +235,7 @@ class MessageState:
     unread: bool
     labels: frozenset[str]        # user label names
     protected: str | None = None  # why no rule may touch it
+    trashed: bool = False
 
 
 def load_states(conn) -> dict[str, MessageState]:
@@ -240,6 +251,10 @@ def load_states(conn) -> dict[str, MessageState]:
     ):
         if mid in states:
             states[mid].labels |= {name}
+
+    for (mid,) in conn.execute("SELECT message_id FROM message_labels WHERE label_id = 'TRASH'"):
+        if mid in states:
+            states[mid].trashed = True
 
     def protect(reason: str, sql: str) -> None:
         for (mid,) in conn.execute(sql):
@@ -283,18 +298,26 @@ def newest_ids(conn) -> list[str]:
     return [r[0] for r in conn.execute("SELECT id FROM mail ORDER BY internal_date DESC")]
 
 
-def sender_ids(conn, from_addr: str, limit: int) -> list[str]:
-    return [r[0] for r in conn.execute(
-        "SELECT id FROM mail WHERE from_addr IS ? ORDER BY internal_date DESC LIMIT ?",
-        (from_addr or None, limit))]
+def sender_ids(conn, from_addr: str, limit: int, skip: set[str] = frozenset()) -> list[str]:
+    """The sender's newest messages, leaving out those in skip."""
+    found = conn.execute("SELECT id FROM mail WHERE from_addr IS ? ORDER BY internal_date DESC",
+                         (from_addr or None,))
+    return list(islice((r[0] for r in found if r[0] not in skip), limit))
 
 
-def sender_stats(conn) -> list[sqlite3.Row]:
-    """One row per sender, biggest first. Trash and spam are left out."""
+def hidden_ids(conn, show_trashed: bool = False) -> set[str]:
+    return {r[0] for r in conn.execute(f"SELECT m.id FROM mail m WHERE {_hidden(show_trashed)}")}
+
+
+def sender_stats(conn, show_trashed: bool = False) -> list[sqlite3.Row]:
+    """
+    One row per sender, biggest first. Spam is left out, and so is Trash unless
+    show_trashed.
+    """
     return conn.execute(
         "SELECT COALESCE(m.from_addr,'') AS from_addr, MAX(m.from_name) AS from_name, "
         "COUNT(*) AS messages, COALESCE(SUM(m.size_estimate),0) AS size, "
         "SUM(m.is_unread) AS unread, SUM(m.is_inbox) AS inbox, "
         "MIN(m.internal_date) AS oldest, MAX(m.internal_date) AS newest "
-        f"FROM mail m WHERE NOT {_GONE} GROUP BY 1 ORDER BY messages DESC, 1"
+        f"FROM mail m WHERE NOT {_hidden(show_trashed)} GROUP BY 1 ORDER BY messages DESC, 1"
     ).fetchall()

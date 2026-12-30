@@ -20,15 +20,16 @@ from .settings import CleanerSettings
 from .store import CleanerStore
 
 
-def _senders(conn, args) -> None:
+def _senders(conn, args, show_trashed: bool) -> None:
     print(f"{'count':>7} {'MB':>8} {'unread':>7} {'inbox':>6}  {'newest':<10}  sender")
-    for r in mail.sender_stats(conn)[: args.top]:
+    for r in mail.sender_stats(conn, show_trashed)[: args.top]:
         print(f"{r['messages']:>7} {r['size'] / 1e6:>8.1f} {r['unread']:>7} {r['inbox']:>6}  "
               f"{formats.date(r['newest']) or '-':<10}  {r['from_addr']}")
 
 
-def _preview(conn, store: CleanerStore, args) -> None:
-    plan = build_plan(conn, store.load_rules(), store.load_exclusions())
+def _preview(conn, store: CleanerStore, args, show_trashed: bool) -> None:
+    plan = build_plan(conn, store.load_rules(), store.load_exclusions(),
+                      show_trashed=show_trashed)
     if not plan.results:
         print(f"No rules in {store.rules_dir}")
         return
@@ -36,7 +37,8 @@ def _preview(conn, store: CleanerStore, args) -> None:
         print(f"{r.rule.name}  [{', '.join(r.rule.actions)}]\n"
               f"    matched {len(r.matched)}, would change {len(r.changes)}, "
               f"protected {r.protected}, excluded {r.excluded}, kept {r.kept}, "
-              f"trashed by another rule {r.overridden}, already done {r.unchanged}")
+              f"trashed by another rule {r.overridden}, already done {r.unchanged}"
+              + (f", already in Trash {len(r.trashed)}" if show_trashed else ""))
     t = plan.totals()
     print(f"\nTotal: {t['messages']} messages: trash {t['trash']} ({t['trash_bytes'] / 1e6:.0f} MB), "
           f"archive {t['archive']}, label {t['label']}, mark read {t['mark_read']}")
@@ -186,9 +188,9 @@ def main(argv: list[str] | None = None) -> None:
         conn = mail.open_mail(settings.db_path(), store.index_path, state_path=store.state_path)
         try:
             if args.command == "senders":
-                _senders(conn, args)
+                _senders(conn, args, not settings.ignore_trashed)
             else:
-                _preview(conn, store, args)
+                _preview(conn, store, args, not settings.ignore_trashed)
         finally:
             conn.close()
     except (OSError, RuleError, gmail.ApplyError) as exc:

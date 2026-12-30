@@ -83,6 +83,7 @@ class App(ctk.CTk):
         self.plan_view.messages.tree.bind("<Control-a>", lambda _e: self.plan_view.select_all())
 
         self.bind("<Delete>", self._delete_pressed)   # dialogs don't pass their keys here
+        self.bind("<BackSpace>", self._backspace_pressed)
         self.after(100, self._poll)
         self.reload()
 
@@ -95,9 +96,19 @@ class App(ctk.CTk):
             self._icon = tk.PhotoImage(file=str(_LOGO_PNG))
             self.iconphoto(True, self._icon)   # True: dialogs get it too
 
-    def _delete_pressed(self, _event) -> None:
-        if self.tabs.get() == "Rules":
+    def _delete_pressed(self, event) -> None:
+        if isinstance(event.widget, (tk.Entry, tk.Text)):   # editing text there
+            return
+        if self.tabs.get() == "Senders":
+            self.senders.trash_selected()
+        elif self.tabs.get() == "Rules":
             self.plan_view.delete_selected_rules()
+
+    def _backspace_pressed(self, event) -> None:
+        if isinstance(event.widget, (tk.Entry, tk.Text)):
+            return
+        if self.tabs.get() == "Senders":
+            self.senders.archive_selected()
 
     def db_path(self) -> Path:
         return self.settings.db_path()
@@ -142,8 +153,10 @@ class App(ctk.CTk):
             self.plan_view.mark_updating()
             self.apply_view.mark_updating()
 
+        show_trashed = not self.settings.ignore_trashed
+
         def work(emit):
-            return load_snapshot(db_path, store, at, on_senders=emit)
+            return load_snapshot(db_path, store, at, on_senders=emit, show_trashed=show_trashed)
 
         self._loader.request(work)
 

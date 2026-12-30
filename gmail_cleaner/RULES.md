@@ -68,7 +68,9 @@ without regard to case.
 ## Always left alone
 
 Sent, drafts, chats, any thread you wrote in, and messages you excluded in
-the app. Mail already in Trash or Spam is ignored.
+the app. Mail already in Trash or Spam is never changed,
+and is left out of lists and counts. Untick **Ignore trashed emails** in
+settings to include mail in Trash.
 
 **Starred mail is not protected by itself.** Add `"starred": false` to a rule to leave it
 alone. With **Always add Starred filter to new rules** ticked in settings (the default),

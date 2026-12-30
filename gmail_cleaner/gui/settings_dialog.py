@@ -15,6 +15,7 @@ class CleanerSettingsDialog(SettingsDialog):
     def __init__(self, app: "App") -> None:
         self.app = app
         self._rules_changed = False
+        self._trashed_changed = False
         super().__init__(app, app.settings)
         self.transient(app)
 
@@ -28,6 +29,10 @@ class CleanerSettingsDialog(SettingsDialog):
         ctk.CTkCheckBox(self, text="Always add Starred filter to new rules",
                         variable=self._starred_var, checkbox_width=18,
                         checkbox_height=18).pack(anchor="w", padx=20, pady=(6, 0))
+        self._trashed_var = self.track(ctk.BooleanVar(value=self.settings.ignore_trashed))
+        ctk.CTkCheckBox(self, text="Ignore trashed emails",
+                        variable=self._trashed_var, checkbox_width=18,
+                        checkbox_height=18).pack(anchor="w", padx=20, pady=(10, 0))
 
     def _default_rules_dir(self) -> Path:
         """Follows the data directory as typed, not only as saved."""
@@ -49,7 +54,11 @@ class CleanerSettingsDialog(SettingsDialog):
         self._rules_changed = rules_dir != self.settings.rules_dir
         self.settings.rules_dir = rules_dir
         self.settings.add_starred_filter = self._starred_var.get()
+        self._trashed_changed = self._trashed_var.get() != self.settings.ignore_trashed
+        self.settings.ignore_trashed = self._trashed_var.get()
 
     def saved(self, data_dir_changed: bool) -> None:
         if data_dir_changed or self._rules_changed:
             self.app.directories_changed()
+        elif self._trashed_changed:
+            self.app.reload()

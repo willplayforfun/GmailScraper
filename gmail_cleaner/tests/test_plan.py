@@ -326,3 +326,45 @@ def test_duplicating_a_rule_copies_it_in_place(tmp_path):
 def test_pasted_senders_are_split_into_addresses():
     text = "a@b.com\nc@d.com, e@f.com; Name <g@h.com>\r\n\n"
     assert split_pasted(text) == ["a@b.com", "c@d.com", "e@f.com", "g@h.com"]
+
+
+def test_trashed_mail_is_left_out_unless_asked_for(db_path, tmp_path):
+    store = CleanerStore(tmp_path)
+    store.add_rule({"name": "n", "match": {"from": "deals@shop.com"}, "actions": ["trash"]})
+    store.set_excluded(["trashed", "new"], True)
+
+    def listed(snapshot):
+        conn = mail.open_mail(db_path, store.index_path, refresh=False)
+        try:
+            return mail.sender_ids(conn, "deals@shop.com", 20, skip=snapshot.hidden)
+        finally:
+            conn.close()
+
+    def count(snapshot):
+        return next(r["messages"] for r in snapshot.senders
+                    if r["from_addr"] == "deals@shop.com")
+
+    hidden = load_snapshot(db_path, store)
+    result = hidden.plan.results[0]
+    assert "trashed" not in result.matched and not result.trashed
+    assert hidden.plan.excluded == {"new"}
+    assert "trashed" not in listed(hidden)
+
+    shown = load_snapshot(db_path, store, show_trashed=True)
+    result = shown.plan.results[0]
+    assert result.trashed == ["trashed"] and "trashed" in result.matched
+    assert "trashed" not in shown.plan.changes
+    assert shown.plan.excluded == {"new", "trashed"}
+    assert "trashed" in listed(shown)
+    assert count(shown) == count(hidden) + 1
+
+
+def test_rules_counted_by_sender_address(db_path, tmp_path):
+    store = CleanerStore(tmp_path / "data")
+    for match, unless in (
+            ({"from": ["Deals@Shop.com", "deals@shop.com"]}, []),
+            ({"subject_contains": "sale"}, [{"from": "deals@shop.com"}]),
+            ({"from_domain": "shop.com"}, [])):
+        store.add_rule({"name": "r", "match": match, "unless": unless, "actions": ["trash"]})
+    snapshot = load_snapshot(db_path, store)
+    assert snapshot.rules_by_sender == {"deals@shop.com": 2}

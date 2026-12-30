@@ -5,6 +5,9 @@ Per message, in order: protected and excluded messages are left alone; a "keep"
 rule beats every other rule; "trash" replaces all other actions; otherwise the
 actions of all matching rules are combined. Actions that wouldn't change
 anything (archiving a message already out of the inbox) are dropped.
+
+Mail already in Trash is never changed. With show_trashed, rules still report it
+as matched.
 """
 import time
 from collections import defaultdict
@@ -30,6 +33,7 @@ class RuleResult:
     kept: int = 0              # saved by a "keep" rule
     overridden: int = 0        # trashed by another rule instead
     unchanged: int = 0         # already in the wanted state
+    trashed: list[str] = field(default_factory=list)  # matched, already in Trash
 
 
 @dataclass
@@ -66,10 +70,12 @@ def _needed(action: str, state: mail.MessageState) -> bool:
     return label is None or label.casefold() not in {n.casefold() for n in state.labels}
 
 
-def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = None) -> Plan:
+def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = None,
+               show_trashed: bool = False) -> Plan:
     now = time.time() if now is None else now
     states = mail.load_states(conn)
-    results = [RuleResult(rule, matched=mail.matching_ids(conn, rule, now)) for rule in rules]
+    results = [RuleResult(rule, matched=mail.matching_ids(conn, rule, now, show_trashed))
+               for rule in rules]
 
     matched_by: dict[str, list[RuleResult]] = defaultdict(list)
     for result in results:
@@ -79,6 +85,10 @@ def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = 
     changes = {}
     for mid, hits in matched_by.items():
         state = states[mid]
+        if state.trashed:
+            for r in hits:
+                r.trashed.append(mid)
+            continue
         if state.protected:
             for r in hits:
                 r.protected += 1
@@ -105,6 +115,9 @@ def build_plan(conn, rules: list[Rule], excluded: set[str], now: float | None = 
                 r.unchanged += 1
         if actions:
             changes[mid] = Change(actions, tuple(r.rule.name for r in hits))
+
+    if not show_trashed:
+        excluded = {m for m in excluded if not (m in states and states[m].trashed)}
 
     known = mail.user_label_names(conn)
     warnings = []
